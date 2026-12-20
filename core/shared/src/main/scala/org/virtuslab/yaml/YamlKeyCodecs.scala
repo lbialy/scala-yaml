@@ -7,7 +7,7 @@ import org.virtuslab.yaml.{ConstructError, LoadSettings, Node, YamlDecoder}
 
 /** How a map key is written: as the scalar string this returns (the key of the YAML mapping).
   *
-  * Maps derived by Kindlings write their keys with the `YamlKeyEncoder[K]` in scope, or with a built-in / derived one:
+  * Maps derived by scala-yaml write their keys with the `YamlKeyEncoder[K]` in scope, or with a built-in / derived one:
   * `String`, `Char`, `Boolean`, the numeric primitives, `BigInt`, `BigDecimal`, `UUID`, enums of case objects (Scala 3
   * enums, Java enums, `scala.Enumeration`, sealed traits of case objects: by their configured names) and value types
   * (`AnyVal`, opaque types, refined / Iron / neotype wrappers) over a type with a key encoder. Unlike scala-yaml, whose
@@ -47,7 +47,7 @@ object YamlKeyEncoder {
 /** How a map key is read from the scalar string of the YAML mapping's key. A failure without a position is reported at
   * the key's node.
   *
-  * Maps derived by Kindlings read their keys with the `YamlKeyDecoder[K]` in scope, or with a built-in / derived one
+  * Maps derived by scala-yaml read their keys with the `YamlKeyDecoder[K]` in scope, or with a built-in / derived one
   * (the types listed at [[YamlKeyEncoder]]; a value type's smart constructor validates the key, and a rejected key is a
   * decoding failure). Unlike scala-yaml, whose `YamlDecoder.forMap` reads keys with the ordinary `YamlDecoder[K]`, a
   * `YamlDecoder[K]` is used for keys only when `K` has no key decoder (a complex, non-scalar key).

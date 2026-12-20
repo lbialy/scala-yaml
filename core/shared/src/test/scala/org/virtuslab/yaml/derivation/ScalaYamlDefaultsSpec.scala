@@ -102,9 +102,9 @@ final class ScalaYamlDefaultsSpec extends MacroSuite {
       copied.emptyCollectionsAsFlow ==> true
     }
 
-    test("kindlings03Defaults restores both previous defaults") {
-      YamlConfig.kindlings03Defaults.useDefaults ==> false
-      YamlConfig.kindlings03Defaults.wrappedSubtypes ==> true
+    test("withoutUseDefaults and withWrappedSubtypes switch both defaults off") {
+      YamlConfig.default.withoutUseDefaults.useDefaults ==> false
+      YamlConfig.default.withWrappedSubtypes.wrappedSubtypes ==> true
     }
   }
 }

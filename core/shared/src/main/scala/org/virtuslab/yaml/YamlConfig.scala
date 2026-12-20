@@ -17,10 +17,10 @@ package org.virtuslab.yaml
   *   use constructor defaults for absent fields (default: on, as scala-yaml; [[withoutUseDefaults]] turns it off)
   * @param wrappedSubtypes
   *   without a discriminator, wrap each subtype in a single-key mapping `{ SubtypeName: ... }` (instead of scala-yaml's
-  *   untagged encoding); the behaviour of Kindlings 0.3.x
+  *   untagged encoding)
   * @param emptyCollectionsAsFlow
-  *   `toYamlString` prints empty sequences as `[]` and empty mappings as `{}` (also nested), so that the printed YAML
-  *   decodes back (default: off - as scala-yaml's printer, an empty value, which reads back as `null`)
+  *   kept for source compatibility with Kindlings: scala-yaml's printer writes empty sequences as `[]` and empty
+  *   mappings as `{}` (also nested) whatever its value is
   *
   * How decoding failures are reported is set with [[withAccumulatingErrors]] / [[withFailFastErrors]] (see
   * [[accumulatingErrors]]).
@@ -53,11 +53,10 @@ final case class YamlConfig(
   /** Use constructor defaults for absent fields (the default, as scala-yaml). */
   def withUseDefaults: YamlConfig = copy(useDefaults = true)
 
-  /** Absent fields fail even when they have a constructor default (Kindlings 0.3.x's default). */
+  /** Absent fields fail even when they have a constructor default. */
   def withoutUseDefaults: YamlConfig = copy(useDefaults = false)
 
-  /** Without a discriminator, wrap each subtype in a single-key mapping `{ SubtypeName: ... }` (Kindlings 0.3.x's
-    * default).
+  /** Without a discriminator, wrap each subtype in a single-key mapping `{ SubtypeName: ... }` .
     */
   def withWrappedSubtypes: YamlConfig = copy(wrappedSubtypes = true)
 
@@ -65,11 +64,10 @@ final case class YamlConfig(
     */
   def withUntaggedSubtypes: YamlConfig = copy(wrappedSubtypes = false)
 
-  /** `toYamlString` prints empty sequences as `[]` and empty mappings as `{}`, so that the printed YAML decodes back.
-    */
+  /** See [[emptyCollectionsAsFlow]] (no effect on the output: scala-yaml's printer always writes `[]` and `{}`). */
   def withEmptyCollectionsAsFlow: YamlConfig = copy(emptyCollectionsAsFlow = true)
 
-  /** `toYamlString` prints empty sequences and mappings as an empty value (the default, as scala-yaml's printer). */
+  /** See [[emptyCollectionsAsFlow]]. */
   def withoutEmptyCollectionsAsFlow: YamlConfig = copy(emptyCollectionsAsFlow = false)
 
   // Not a constructor parameter: adding one would change the binary signatures (`apply`, `copy`, `unapply`) that code
@@ -152,11 +150,6 @@ final case class YamlConfig(
 object YamlConfig {
 
   implicit val default: YamlConfig = YamlConfig()
-
-  /** The defaults of Kindlings 0.3.x: no constructor defaults for absent fields, subtypes wrapped in a single-key
-    * mapping.
-    */
-  def kindlings03Defaults: YamlConfig = YamlConfig(useDefaults = false, wrappedSubtypes = true)
 
   private[yaml] val snakeCase: String => String = { s =>
     val sb = new StringBuilder
