@@ -59,11 +59,12 @@ lazy val core = crossProject(JSPlatform, JVMPlatform, NativePlatform)
         )
     },
     resolvers += "Sonatype Central Snapshots" at "https://central.sonatype.com/repository/maven-snapshots/",
+    // `%%%`: the Scala.js / Scala Native artifacts on those platforms (with `%%` the tests are not even discovered there)
     libraryDependencies ++= List(
-      Deps.hearth,
-      Deps.hearthMunit % Test,
-      Deps.munit       % Test,
-      Deps.pprint      % Test
+      "com.kubuszok"  %%% "hearth"       % Deps.hearthVersion,
+      "com.kubuszok"  %%% "hearth-munit" % Deps.hearthVersion % Test,
+      "org.scalameta" %%% "munit"        % Deps.munitVersion  % Test,
+      "com.lihaoyi"   %%% "pprint"       % Deps.pprintVersion % Test
     ),
     libraryDependencies ++= {
       if (scalaBinaryVersion.value == "3") List(compilerPlugin(Deps.hearthCrossQuotes))
@@ -77,7 +78,7 @@ lazy val core = crossProject(JSPlatform, JVMPlatform, NativePlatform)
     // add pprint conditionally only on local machines
     libraryDependencies ++= {
       if (isCI) Nil
-      else List(Deps.pprint)
+      else List("com.lihaoyi" %%% "pprint" % Deps.pprintVersion)
     }
   )
   .settings(docsSettings)

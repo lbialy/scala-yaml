@@ -10,4 +10,10 @@ private[yaml] trait YamlCodecCompanionCrossCompat {
     val decoder = YamlDecoder.derived[T]
     val encoder = YamlEncoder.derived[T]
     make(decoder, encoder)
+
+  /** Derives a codec for any supported type (also those without a `Mirror`), with the [[YamlConfig]] in implicit scope. */
+  inline def derive[T](using config: YamlConfig): YamlCodec[T] =
+    val decoder = YamlDecoder.derive[T]
+    val encoder = YamlEncoder.derive[T]
+    make(decoder, encoder)
 }

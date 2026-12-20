@@ -14,6 +14,11 @@ final private[yaml] class CodecMacros(val c: blackbox.Context)
     with DecoderMacrosImpl
     with CodecMacrosImpl {
 
+  def deriveCodecWithConfigImpl[A: c.WeakTypeTag](
+      config: c.Expr[YamlConfig]
+  ): c.Expr[YamlCodec[A]] =
+    deriveCodecTypeClass[A](config)
+
   def deriveCodecImpl[A: c.WeakTypeTag]: c.Expr[YamlCodec[A]] =
     deriveCodecTypeClass[A](summonConfig)
 }

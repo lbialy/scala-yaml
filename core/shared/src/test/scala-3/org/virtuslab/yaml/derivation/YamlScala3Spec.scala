@@ -1,0 +1,337 @@
+// Ported from kubuszok/kindlings: yaml-derivation/src/test/scala-3/hearth/kindlings/yamlderivation/YamlScala3Spec.scala
+// Copyright (c) the Kindlings authors (Mateusz Kubuszok and contributors), Apache License 2.0.
+package org.virtuslab.yaml
+package derivation
+
+import hearth.MacroSuite
+import org.virtuslab.yaml.{Node, Tag}
+import org.virtuslab.yaml.Node.{MappingNode, ScalarNode}
+
+final class YamlScala3Spec extends MacroSuite {
+
+  // On Scala.js, whole-number doubles like 5.0 print as "5" instead of "5.0"
+  // See https://www.scala-js.org/doc/semantics.html#tostring-of-float-double-and-unit
+  private def doubleStr(d: Double): String = d.toString
+  // the encoder writes a Double with the float tag (also "5", which resolves to int, on Scala.js)
+  private def doubleNode(d: Double): Node = new ScalarNode(doubleStr(d), Tag.float)
+
+  private def scalarNode(value: String): Node = ScalarNode(value)
+
+  private def mappingOf(entries: (String, Node)*): Node =
+    MappingNode(entries.map { case (k, v) => (ScalarNode(k): Node) -> v }.toMap)
+
+  group("Scala 3 enums") {
+
+    group("encoding") {
+
+      test("enum variant with fields (wrapper-style)") {
+        implicit val config: YamlConfig = YamlConfig.default.withWrappedSubtypes
+        val node                        = YamlEncoder.encode[Fruit](Fruit.Apple(1.5))
+        node ==> mappingOf("Apple" -> mappingOf("weight" -> doubleNode(1.5)))
+      }
+
+      test("second enum variant (wrapper-style)") {
+        implicit val config: YamlConfig = YamlConfig.default.withWrappedSubtypes
+        val node                        = YamlEncoder.encode[Fruit](Fruit.Banana(20.0))
+        node ==> mappingOf("Banana" -> mappingOf("length" -> doubleNode(20.0)))
+      }
+
+      test("enum with discriminator") {
+        implicit val config: YamlConfig = YamlConfig(discriminator = Some("type"))
+        val node                        = YamlEncoder.encode[Fruit](Fruit.Banana(20.0))
+        node match {
+          case MappingNode(mappings, _) =>
+            mappings.exists {
+              case (ScalarNode(k, _), ScalarNode(v, _)) => k == "type" && v == "Banana"
+              case _                                    => false
+            } ==> true
+            mappings.exists {
+              case (ScalarNode(k, _), ScalarNode(v, _)) => k == "length" && v == doubleStr(20.0)
+              case _                                    => false
+            } ==> true
+          case other => fail(s"Expected MappingNode but got $other")
+        }
+      }
+
+      test("enum with custom constructor name transform") {
+        implicit val config: YamlConfig =
+          YamlConfig(transformConstructorNames = _.toLowerCase, wrappedSubtypes = true)
+        val node = YamlEncoder.encode[Fruit](Fruit.Apple(1.5))
+        node ==> mappingOf("apple" -> mappingOf("weight" -> doubleNode(1.5)))
+      }
+    }
+
+    group("decoding") {
+
+      test("enum variant with fields (wrapper-style)") {
+        implicit val config: YamlConfig = YamlConfig.default.withWrappedSubtypes
+        val node = mappingOf("Banana" -> mappingOf("length" -> scalarNode("20.0")))
+        YamlDecoder.decode[Fruit](node) ==> Right(Fruit.Banana(20.0))
+      }
+
+      test("second enum variant (wrapper-style)") {
+        implicit val config: YamlConfig = YamlConfig.default.withWrappedSubtypes
+        val node = mappingOf("Apple" -> mappingOf("weight" -> scalarNode("1.5")))
+        YamlDecoder.decode[Fruit](node) ==> Right(Fruit.Apple(1.5))
+      }
+
+      test("enum with discriminator") {
+        implicit val config: YamlConfig = YamlConfig(discriminator = Some("type"))
+        val node = mappingOf(
+          "type"   -> scalarNode("Apple"),
+          "weight" -> scalarNode("1.5")
+        )
+        YamlDecoder.decode[Fruit](node) ==> Right(Fruit.Apple(1.5))
+      }
+
+      test("enum with custom constructor name transform") {
+        implicit val config: YamlConfig =
+          YamlConfig(transformConstructorNames = _.toLowerCase, wrappedSubtypes = true)
+        val node = mappingOf("banana" -> mappingOf("length" -> scalarNode("20.0")))
+        YamlDecoder.decode[Fruit](node) ==> Right(Fruit.Banana(20.0))
+      }
+    }
+  }
+
+  group("opaque types") {
+
+    test("encode standalone opaque type") {
+      import YamlOpaqueTypes.*
+      YamlEncoder.encode(UserId(42)) ==> scalarNode("42")
+    }
+
+    test("decode standalone opaque type") {
+      import YamlOpaqueTypes.*
+      YamlDecoder.decode[UserId](scalarNode("42")) ==> Right(UserId(42))
+    }
+
+    test("encode case class with opaque type field") {
+      import YamlOpaqueTypes.*
+      val node = YamlEncoder.encode(YamlUserWithOpaque(UserId(42), "Alice"))
+      node ==> mappingOf("id" -> scalarNode("42"), "name" -> scalarNode("Alice"))
+    }
+
+    test("decode case class with opaque type field") {
+      import YamlOpaqueTypes.*
+      val node = mappingOf("id" -> scalarNode("42"), "name" -> scalarNode("Alice"))
+      YamlDecoder.decode[YamlUserWithOpaque](node) ==> Right(
+        YamlUserWithOpaque(UserId(42), "Alice")
+      )
+    }
+  }
+
+  group("literal types") {
+
+    group("encoding") {
+
+      test("case class with literal String field") {
+        val node = YamlEncoder.encode(YamlWithLiteralString("hello", "Alice"))
+        node ==> mappingOf("tag" -> scalarNode("hello"), "name" -> scalarNode("Alice"))
+      }
+
+      test("case class with literal Int field") {
+        val node = YamlEncoder.encode(YamlWithLiteralInt(42, "Bob"))
+        node ==> mappingOf("code" -> scalarNode("42"), "name" -> scalarNode("Bob"))
+      }
+
+      test("case class with literal Boolean field") {
+        val node = YamlEncoder.encode(YamlWithLiteralBoolean(true, "Carol"))
+        node ==> mappingOf("flag" -> scalarNode("true"), "name" -> scalarNode("Carol"))
+      }
+    }
+
+    group("decoding") {
+
+      test("case class with literal String field") {
+        val node = mappingOf("tag" -> scalarNode("hello"), "name" -> scalarNode("Alice"))
+        YamlDecoder.decode[YamlWithLiteralString](node) ==> Right(
+          YamlWithLiteralString("hello", "Alice")
+        )
+      }
+
+      test("case class with literal Int field") {
+        val node = mappingOf("code" -> scalarNode("42"), "name" -> scalarNode("Bob"))
+        YamlDecoder.decode[YamlWithLiteralInt](node) ==> Right(YamlWithLiteralInt(42, "Bob"))
+      }
+
+      test("decode literal String with wrong value fails") {
+        val node   = mappingOf("tag" -> scalarNode("wrong"), "name" -> scalarNode("Alice"))
+        val result = YamlDecoder.decode[YamlWithLiteralString](node)
+        assert(result.isLeft)
+      }
+
+      test("decode literal Int with wrong value fails") {
+        val node   = mappingOf("code" -> scalarNode("99"), "name" -> scalarNode("Bob"))
+        val result = YamlDecoder.decode[YamlWithLiteralInt](node)
+        assert(result.isLeft)
+      }
+    }
+  }
+
+  // The "named tuples (Scala 3.7+)" group of kindlings is left out: named tuples need a newer Scala 3 than 3.3.
+
+  group("IArray (Scala 3)") {
+
+    test("IArray[Int] round-trip") {
+      val original: IArray[Int] = IArray(1, 2, 3)
+      val node                  = YamlEncoder.encode(original)
+      val decoded               = YamlDecoder.decode[IArray[Int]](node)
+      assert(decoded.isRight)
+      assert(decoded.toOption.get.toSeq == original.toSeq)
+    }
+  }
+
+  group("union types (Scala 3)") {
+
+    // Union type member names use fully-qualified names from Hearth's directChildren
+    val StringFQN = "java.lang.String"
+    val IntFQN    = "scala.Int"
+    val ParrotFQN = "org.virtuslab.yaml.derivation.Parrot"
+
+    group("encoding") {
+
+      test("String member of String | Int") {
+        val node = YamlEncoder.encode[StringOrInt]("hello")
+        node ==> mappingOf(StringFQN -> scalarNode("hello"))
+      }
+
+      test("Int member of String | Int") {
+        val node = YamlEncoder.encode[StringOrInt](42)
+        node ==> mappingOf(IntFQN -> scalarNode("42"))
+      }
+
+      test("case class member of union") {
+        val node = YamlEncoder.encode[ParrotOrHamster](Parrot("Polly", 100))
+        node ==> mappingOf(
+          ParrotFQN -> mappingOf("name" -> scalarNode("Polly"), "vocabulary" -> scalarNode("100"))
+        )
+      }
+    }
+
+    group("decoding") {
+
+      test("String member of String | Int") {
+        val node = mappingOf(StringFQN -> scalarNode("hello"))
+        YamlDecoder.decode[StringOrInt](node) ==> Right("hello": StringOrInt)
+      }
+
+      test("Int member of String | Int") {
+        val node = mappingOf(IntFQN -> scalarNode("42"))
+        YamlDecoder.decode[StringOrInt](node) ==> Right(42: StringOrInt)
+      }
+
+      test("case class member of union") {
+        val node = mappingOf(
+          ParrotFQN -> mappingOf("name" -> scalarNode("Polly"), "vocabulary" -> scalarNode("100"))
+        )
+        YamlDecoder.decode[ParrotOrHamster](node) ==> Right(Parrot("Polly", 100): ParrotOrHamster)
+      }
+    }
+  }
+
+  group("auto-derivation isolation") {
+
+    group("encoder uses kindlings derivation") {
+
+      test("constructor name transforms are applied") {
+        implicit val config: YamlConfig =
+          YamlConfig(transformConstructorNames = _.toLowerCase, wrappedSubtypes = true)
+        val node = YamlEncoder.encode[Shape](Circle(5.0))
+        node ==> mappingOf("circle" -> mappingOf("radius" -> doubleNode(5.0)))
+      }
+
+      test("member name transforms are applied") {
+        implicit val config: YamlConfig = YamlConfig.default.withSnakeCaseMemberNames
+        val node                        = YamlEncoder.encode(CamelCasePerson("Bob", "Jones"))
+        node match {
+          case MappingNode(mappings, _) =>
+            val keys = mappings.keys.collect { case ScalarNode(k, _) => k }.toSet
+            keys.contains("first_name") ==> true
+            keys.contains("last_name") ==> true
+          case other => fail(s"Expected MappingNode but got $other")
+        }
+      }
+    }
+
+    group("decoder uses kindlings derivation") {
+
+      test("constructor name transforms are applied") {
+        implicit val config: YamlConfig =
+          YamlConfig(transformConstructorNames = _.toLowerCase, wrappedSubtypes = true)
+        val node = mappingOf("circle" -> mappingOf("radius" -> scalarNode("5.0")))
+        YamlDecoder.decode[Shape](node) ==> Right(Circle(5.0): Shape)
+      }
+    }
+  }
+
+  group("Map[String, CaseClass] (Scala 3)") {
+
+    group("decoding") {
+
+      test("Map[String, CaseClass] with derived inner type") {
+        val node = mappingOf(
+          "data" -> mappingOf(
+            "alice" -> mappingOf("name" -> scalarNode("Alice"), "age" -> scalarNode("30")),
+            "bob"   -> mappingOf("name" -> scalarNode("Bob"), "age" -> scalarNode("25"))
+          )
+        )
+        YamlDecoder.decode[WithMapOfCaseClass](node) ==>
+          Right(
+            WithMapOfCaseClass(
+              Map("alice" -> SimplePerson("Alice", 30), "bob" -> SimplePerson("Bob", 25))
+            )
+          )
+      }
+    }
+
+    group("encoding") {
+
+      test("Map[String, CaseClass] with derived inner type") {
+        val node = YamlEncoder.encode(
+          WithMapOfCaseClass(Map("alice" -> SimplePerson("Alice", 30)))
+        )
+        node match {
+          case MappingNode(outerMappings, _) =>
+            val dataNode = outerMappings
+              .collectFirst {
+                case (ScalarNode(k, _), v) if k == "data" => v
+              }
+              .getOrElse(fail("Expected 'data' key"))
+            dataNode match {
+              case MappingNode(innerMappings, _) =>
+                val aliceNode = innerMappings
+                  .collectFirst {
+                    case (ScalarNode(k, _), v) if k == "alice" => v
+                  }
+                  .getOrElse(fail("Expected 'alice' key"))
+                aliceNode match {
+                  case MappingNode(personMappings, _) =>
+                    personMappings.exists {
+                      case (ScalarNode(k, _), ScalarNode(v, _)) => k == "name" && v == "Alice"
+                      case _                                    => false
+                    } ==> true
+                    personMappings.exists {
+                      case (ScalarNode(k, _), ScalarNode(v, _)) => k == "age" && v == "30"
+                      case _                                    => false
+                    } ==> true
+                  case other => fail(s"Expected MappingNode for alice but got $other")
+                }
+              case other => fail(s"Expected MappingNode for data but got $other")
+            }
+          case other => fail(s"Expected MappingNode but got $other")
+        }
+      }
+    }
+
+    group("round-trip") {
+
+      test("Map[String, CaseClass] roundtrip") {
+        val value = WithMapOfCaseClass(
+          Map("alice" -> SimplePerson("Alice", 30), "bob" -> SimplePerson("Bob", 25))
+        )
+        val node = YamlEncoder.encode(value)
+        YamlDecoder.decode[WithMapOfCaseClass](node) ==> Right(value)
+      }
+    }
+  }
+}
