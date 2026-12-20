@@ -46,10 +46,24 @@ lazy val core = crossProject(JSPlatform, JVMPlatform, NativePlatform)
   .withoutSuffixFor(JVMPlatform)
   .settings(
     name := projectName,
+    resolvers += "Sonatype Central Snapshots" at "https://central.sonatype.com/repository/maven-snapshots/",
     libraryDependencies ++= List(
-      Deps.munit  % Test,
-      Deps.pprint % Test
+      Deps.hearth,
+      Deps.hearthMunit % Test,
+      Deps.munit       % Test,
+      Deps.pprint      % Test
     ),
+    libraryDependencies ++= {
+      // TODO: enable `compilerPlugin(Deps.hearthCrossQuotes)` once the old `Type.of` based macro is replaced
+      // (the plugin rewrites `Type.of` and breaks it).
+      if (scalaBinaryVersion.value == "3") Nil
+      else
+        List(
+          // The macros refer to `scala.reflect.macros`, which Hearth does not bring in.
+          "org.scala-lang" % "scala-reflect" % scalaVersion.value % Provided,
+          compilerPlugin("org.typelevel" % "kind-projector" % "0.13.4" cross CrossVersion.full)
+        )
+    },
     // add pprint conditionally only on local machines
     libraryDependencies ++= {
       if (isCI) Nil
