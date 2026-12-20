@@ -1,4 +1,5 @@
 import BuildHelper.*
+import com.typesafe.tools.mima.core.*
 
 def scala3Version        = "3.3.9"
 def scala2Version        = "2.13.18"
@@ -80,6 +81,24 @@ lazy val core = crossProject(JSPlatform, JVMPlatform, NativePlatform)
       if (isCI) Nil
       else List("com.lihaoyi" %%% "pprint" % Deps.pprintVersion)
     }
+  )
+  .jvmSettings(
+    // binary compatibility of `core` (JVM) with the last release; see the report for the accepted breaks
+    mimaPreviousArtifacts := Set("org.virtuslab" %% "scala-yaml" % "0.3.3"),
+    mimaBinaryIssueFilters ++= Seq(
+      // Scala 3: the Mirror/inline macro internals of the old derivation (public only because `inline` needs it),
+      // replaced by the Hearth macros in `internal.derivation`. Source-compatible: `derived` keeps its signature.
+      ProblemFilters.exclude[MissingClassProblem]("org.virtuslab.yaml.DecoderMacros"),
+      ProblemFilters.exclude[MissingClassProblem]("org.virtuslab.yaml.DecoderMacros$"),
+      ProblemFilters.exclude[MissingClassProblem]("org.virtuslab.yaml.EncoderMacros"),
+      ProblemFilters.exclude[MissingTypesProblem]("org.virtuslab.yaml.YamlEncoder$"),
+      ProblemFilters.exclude[MissingTypesProblem]("org.virtuslab.yaml.YamlEncoderCrossCompanionCompat"),
+      // Already missing on `main` before the derivation work (the presenter escapes non-printable characters now).
+      ProblemFilters.exclude[DirectMissingMethodProblem]("org.virtuslab.yaml.YamlEncoder.isCharNonPrintable"),
+      ProblemFilters.exclude[DirectMissingMethodProblem]("org.virtuslab.yaml.YamlEncoder.escapeSpecialCharacters"),
+      // Already different on `main`: the event model of the parser, which is being rewritten separately.
+      ProblemFilters.exclude[Problem]("org.virtuslab.yaml.internal.load.*")
+    )
   )
   .settings(docsSettings)
 
