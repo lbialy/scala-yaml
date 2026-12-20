@@ -10,11 +10,19 @@ abstract class YamlRunnerSpec extends munit.FunSuite {
   val verbose                       = false
   val predicate: os.Path => Boolean = _ => true
 
-  val yamlDirPath              = getClass.getResource(resourcePath)
-  val yamlDir                  = new File(yamlDirPath.getPath)
-  val yamlPaths: List[os.Path] = yamlDir.listFiles().map(os.Path(_)).filter(predicate).toList
+  /** Why this spec cannot run in the current environment, if it cannot. */
+  def missingSetup: Option[String] = None
+
+  lazy val yamlDirPath = getClass.getResource(resourcePath)
+  lazy val yamlPaths: List[os.Path] =
+    new File(yamlDirPath.getPath).listFiles().map(os.Path(_)).filter(predicate).toList
 
   test("should parse yaml to event") {
+    val missing = missingSetup.orElse {
+      if (yamlDirPath == null) Some(s"test resource directory $resourcePath not found")
+      else None
+    }
+    assume(missing.isEmpty, s"skipped: ${missing.getOrElse("")}")
 
     def loop(paths: List[os.Path], failsPath: List[os.Path]): List[os.Path] = {
       paths match {
