@@ -46,6 +46,18 @@ lazy val core = crossProject(JSPlatform, JVMPlatform, NativePlatform)
   .withoutSuffixFor(JVMPlatform)
   .settings(
     name := projectName,
+    scalacOptions ++= {
+      if (scalaBinaryVersion.value == "3") List("-language:implicitConversions")
+      else
+        List(
+          // The ported (Hearth) derivation uses Scala 3 syntax (`import x as Y`, `*` imports).
+          "-Xsource:3",
+          "-Wconf:cat=scala3-migration:s",
+          "-language:higherKinds",
+          "-language:implicitConversions",
+          "-Ytasty-reader"
+        )
+    },
     resolvers += "Sonatype Central Snapshots" at "https://central.sonatype.com/repository/maven-snapshots/",
     libraryDependencies ++= List(
       Deps.hearth,
@@ -54,9 +66,7 @@ lazy val core = crossProject(JSPlatform, JVMPlatform, NativePlatform)
       Deps.pprint      % Test
     ),
     libraryDependencies ++= {
-      // TODO: enable `compilerPlugin(Deps.hearthCrossQuotes)` once the old `Type.of` based macro is replaced
-      // (the plugin rewrites `Type.of` and breaks it).
-      if (scalaBinaryVersion.value == "3") Nil
+      if (scalaBinaryVersion.value == "3") List(compilerPlugin(Deps.hearthCrossQuotes))
       else
         List(
           // The macros refer to `scala.reflect.macros`, which Hearth does not bring in.

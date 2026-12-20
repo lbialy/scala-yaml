@@ -54,6 +54,14 @@ trait YamlDecoder[T] { self =>
 
 object YamlDecoder extends YamlDecoderCompanionCrossCompat {
 
+  /** Special type - if its implicit is in scope then macros will log the derivation process.
+    *
+    * @see
+    *   [[org.virtuslab.yaml.debug.logDerivationForYamlDecoder]] for details
+    */
+  sealed trait LogDerivation
+  object LogDerivation extends LogDerivation
+
   def apply[T](implicit self: YamlDecoder[T]): YamlDecoder[T] = self
 
   def from[T](pf: PartialFunction[Node, Either[ConstructError, T]])(implicit

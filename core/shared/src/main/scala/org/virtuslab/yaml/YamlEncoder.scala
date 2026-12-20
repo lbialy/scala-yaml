@@ -12,6 +12,15 @@ trait YamlEncoder[T] { self =>
 }
 
 object YamlEncoder extends YamlEncoderCrossCompanionCompat {
+
+  /** Special type - if its implicit is in scope then macros will log the derivation process.
+    *
+    * @see
+    *   [[org.virtuslab.yaml.debug.logDerivationForYamlEncoder]] for details
+    */
+  sealed trait LogDerivation
+  object LogDerivation extends LogDerivation
+
   def apply[T](implicit self: YamlEncoder[T]): YamlEncoder[T] = self
 
   implicit def forByte: YamlEncoder[Byte]       = v => new Node.ScalarNode(v.toString, Tag.int)
