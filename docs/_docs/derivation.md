@@ -87,4 +87,4 @@ Map keys are written and read with a `YamlKeyEncoder[K]` / `YamlKeyDecoder[K]`; 
 The macros are executed by the Scala compiler, so [Hearth](https://github.com/kubuszok/hearth) (`hearth`,
 `hearth-micro-fp`, `hearth-better-printers`) is on the compile classpath of the projects using scala-yaml. The generated
 code only uses scala-yaml's runtime classes. On Scala.js, Hearth's artifacts are compiled with Scala.js 1.23, so the
-Scala.js sbt plugin has to be 1.23 or newer.
+Scala.js sbt plugin has to be 1.23 or newer (`addSbtPlugin("org.scala-js" % "sbt-scalajs" % "1.23.0")` in `project/plugins.sbt`).
