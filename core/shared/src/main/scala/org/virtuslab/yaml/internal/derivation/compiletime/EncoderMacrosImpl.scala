@@ -76,7 +76,7 @@ trait EncoderMacrosImpl
             val _    = Expr.splice(valueVal)
             val _    = Expr.splice(configVal)
             val node = Expr.splice(encoded)
-            YamlDerivationUtils.nodeToYaml(node, Expr.splice(configVal).emptyCollectionsAsFlow)
+            YamlDerivationUtils.nodeToYaml(node)
           }
         }
       }

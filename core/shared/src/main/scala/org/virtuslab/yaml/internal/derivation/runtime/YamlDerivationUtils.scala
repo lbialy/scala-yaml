@@ -667,15 +667,6 @@ object YamlDerivationUtils {
     node.asYaml
   }
 
-  /** `nodeToYaml`. scala-yaml's printer writes empty sequences as `[]` and empty mappings as `{}` (so that they read
-    * back), which is what `emptyCollectionsAsFlow` asks for: the flag changes nothing here (kindlings, which was built
-    * on the 0.3.x printer that wrote them as an empty value, needed it).
-    */
-  def nodeToYaml(node: Node, emptyCollectionsAsFlow: Boolean): String = {
-    val _ = emptyCollectionsAsFlow
-    nodeToYaml(node)
-  }
-
   def parseAndDecode[A](
       yaml: String,
       decode: Node => Either[ConstructError, A]

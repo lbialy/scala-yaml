@@ -52,19 +52,9 @@ final class InlineMethodsSpec extends MacroSuite {
     val empties = WithEmpties(Nil, Map.empty, List(Nil, List(1)), Map("k" -> Nil), "x")
     val lines   = (yaml: String) => yaml.linesIterator.map(_.trim).toSet
 
-    // (kindlings, on the scala-yaml 0.3.x printer, printed an empty value by default; the printer of `main` writes
-    // `[]` and `{}` itself, so the default is what `withEmptyCollectionsAsFlow` asked for there)
-    test("default: printed as [] and {}, as scala-yaml (and decodes back)") {
-      val yaml = YamlEncoder.toYamlString(empties)
-      assert(lines(yaml).contains("list: []"), yaml)
-      assert(lines(yaml).contains("map: {}"), yaml)
-      YamlDecoder.fromYamlString[WithEmpties](yaml) ==> Right(empties)
-    }
-
-    test("withEmptyCollectionsAsFlow: printed as [] and {} (also nested) and decodes back") {
-      implicit val config: YamlConfig = YamlConfig.default.withEmptyCollectionsAsFlow
-      val yaml                        = YamlEncoder.toYamlString(empties)
-      val printed                     = lines(yaml)
+    test("printed as [] and {} (also nested) and decodes back") {
+      val yaml    = YamlEncoder.toYamlString(empties)
+      val printed = lines(yaml)
       assert(printed.contains("list: []"), yaml)
       assert(printed.contains("map: {}"), yaml)
       assert(printed.contains("- []"), yaml)  // the empty list nested in `nested`
@@ -72,26 +62,15 @@ final class InlineMethodsSpec extends MacroSuite {
       YamlDecoder.fromYamlString[WithEmpties](yaml) ==> Right(empties)
     }
 
-    test("withEmptyCollectionsAsFlow: a top-level empty collection and non-empty ones") {
-      implicit val config: YamlConfig = YamlConfig.default.withEmptyCollectionsAsFlow
+    test("a top-level empty collection and non-empty ones") {
       YamlEncoder.toYamlString(List.empty[Int]).trim ==> "[]"
       YamlEncoder.toYamlString(Map.empty[String, Int]).trim ==> "{}"
       val full = WithEmpties(List(1), Map("a" -> 1), List(List(2)), Map("k" -> List(3)), "x")
       YamlDecoder.fromYamlString[WithEmpties](YamlEncoder.toYamlString(full)) ==> Right(full)
     }
 
-    test("withoutEmptyCollectionsAsFlow restores the default") {
-      implicit val config: YamlConfig =
-        YamlConfig.default.withEmptyCollectionsAsFlow.withoutEmptyCollectionsAsFlow
-      config.emptyCollectionsAsFlow ==> false
-      YamlEncoder.toYamlString(empties) ==> YamlEncoder.toYamlString(empties)(using
-        YamlConfig.default
-      )
-    }
-
-    test("syntax.toYamlString honours withEmptyCollectionsAsFlow") {
+    test("syntax.toYamlString: empty collections decode back") {
       import syntax.*
-      implicit val config: YamlConfig = YamlConfig.default.withEmptyCollectionsAsFlow
       YamlDecoder.fromYamlString[WithEmpties](empties.toYamlString) ==> Right(empties)
     }
   }

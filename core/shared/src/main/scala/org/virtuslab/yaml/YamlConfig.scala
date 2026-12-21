@@ -18,9 +18,6 @@ package org.virtuslab.yaml
   * @param wrappedSubtypes
   *   without a discriminator, wrap each subtype in a single-key mapping `{ SubtypeName: ... }` (instead of scala-yaml's
   *   untagged encoding)
-  * @param emptyCollectionsAsFlow
-  *   kept for source compatibility with Kindlings: scala-yaml's printer writes empty sequences as `[]` and empty
-  *   mappings as `{}` (also nested) whatever its value is
   *
   * How decoding failures are reported is set with [[withAccumulatingErrors]] / [[withFailFastErrors]] (see
   * [[accumulatingErrors]]).
@@ -31,8 +28,7 @@ final case class YamlConfig(
     discriminator: Option[String] = None,
     enumAsStrings: Boolean = false,
     useDefaults: Boolean = true,
-    wrappedSubtypes: Boolean = false,
-    emptyCollectionsAsFlow: Boolean = false
+    wrappedSubtypes: Boolean = false
 ) {
 
   def withTransformMemberNames(f: String => String): YamlConfig = copy(transformMemberNames = f)
@@ -63,12 +59,6 @@ final case class YamlConfig(
   /** Without a discriminator, write subtypes untagged and decode by trying each subtype (the default, as scala-yaml).
     */
   def withUntaggedSubtypes: YamlConfig = copy(wrappedSubtypes = false)
-
-  /** See [[emptyCollectionsAsFlow]] (no effect on the output: scala-yaml's printer always writes `[]` and `{}`). */
-  def withEmptyCollectionsAsFlow: YamlConfig = copy(emptyCollectionsAsFlow = true)
-
-  /** See [[emptyCollectionsAsFlow]]. */
-  def withoutEmptyCollectionsAsFlow: YamlConfig = copy(emptyCollectionsAsFlow = false)
 
   // Not a constructor parameter: adding one would change the binary signatures (`apply`, `copy`, `unapply`) that code
   // compiled against earlier versions links to (the same approach as `AvroConfig.roundingMode`).
@@ -106,8 +96,7 @@ final case class YamlConfig(
       discriminator: Option[String] = this.discriminator,
       enumAsStrings: Boolean = this.enumAsStrings,
       useDefaults: Boolean = this.useDefaults,
-      wrappedSubtypes: Boolean = this.wrappedSubtypes,
-      emptyCollectionsAsFlow: Boolean = this.emptyCollectionsAsFlow
+      wrappedSubtypes: Boolean = this.wrappedSubtypes
   ): YamlConfig = {
     val updated = new YamlConfig(
       transformMemberNames,
@@ -115,8 +104,7 @@ final case class YamlConfig(
       discriminator,
       enumAsStrings,
       useDefaults,
-      wrappedSubtypes,
-      emptyCollectionsAsFlow
+      wrappedSubtypes
     )
     updated.accumulateErrors = accumulateErrors
     updated
@@ -127,7 +115,7 @@ final case class YamlConfig(
       transformMemberNames == that.transformMemberNames &&
       transformConstructorNames == that.transformConstructorNames && discriminator == that.discriminator &&
       enumAsStrings == that.enumAsStrings && useDefaults == that.useDefaults &&
-      wrappedSubtypes == that.wrappedSubtypes && emptyCollectionsAsFlow == that.emptyCollectionsAsFlow &&
+      wrappedSubtypes == that.wrappedSubtypes &&
       accumulateErrors == that.accumulateErrors
     case _ => false
   }
@@ -138,7 +126,6 @@ final case class YamlConfig(
     enumAsStrings,
     useDefaults,
     wrappedSubtypes,
-    emptyCollectionsAsFlow,
     accumulateErrors
   ).hashCode
   override def toString: String = {

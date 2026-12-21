@@ -92,14 +92,12 @@ final class ScalaYamlDefaultsSpec extends MacroSuite {
       configs.foreach { config =>
         config.useDefaults ==> false
         config.wrappedSubtypes ==> false
-        config.emptyCollectionsAsFlow ==> false
       }
       // copy keeps the fields it is not given
       val copied =
-        YamlConfig.default.withWrappedSubtypes.withEmptyCollectionsAsFlow
+        YamlConfig.default.withWrappedSubtypes
           .copy(identity[String], identity[String], None, false, true)
       copied.wrappedSubtypes ==> true
-      copied.emptyCollectionsAsFlow ==> true
     }
 
     test("withoutUseDefaults and withWrappedSubtypes switch both defaults off") {
