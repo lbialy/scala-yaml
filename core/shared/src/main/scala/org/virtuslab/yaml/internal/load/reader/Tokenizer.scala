@@ -159,7 +159,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
                   sb.insert(0, '!')    // prepend already skipped exclamation mark
                   sb.append(in.read()) // append ending exclamation mark
                   new TagValue.Shorthand(new TagHandle.Named(sb.toString), parseTagSuffix())
-                case ' ' =>
+                case ' ' | '\t' | '\n' | '\r' => // a tag may end its line
                   new TagValue.Shorthand(TagHandle.Primary, sb.toString)
                 case _ => throw ScannerError.from(in.range, "Invalid tag handle")
               }

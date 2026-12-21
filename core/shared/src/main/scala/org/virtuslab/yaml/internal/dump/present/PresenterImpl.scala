@@ -2,8 +2,9 @@ package org.virtuslab.yaml.internal.dump.present
 
 import scala.annotation.{switch, tailrec}
 import scala.collection.mutable
+import org.virtuslab.yaml.CustomTag
 import org.virtuslab.yaml.Tag
-import org.virtuslab.yaml.internal.load.parse.Anchor
+import org.virtuslab.yaml.internal.load.parse.NodeEventMetadata
 import org.virtuslab.yaml.internal.load.parse.EventKind
 import org.virtuslab.yaml.internal.load.parse.EventKind._
 import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
@@ -37,18 +38,18 @@ object PresenterImpl extends Presenter {
             sb.append(newline)
             tail
           case m: MappingStart if tail.headOption.contains(MappingEnd) =>
-            serializeEmptyCollection("{}", m.metadata.anchor)
+            serializeEmptyCollection("{}", properties(m.metadata))
             tail.tail
           case s: SequenceStart if tail.headOption.contains(SequenceEnd) =>
-            serializeEmptyCollection("[]", s.metadata.anchor)
+            serializeEmptyCollection("[]", properties(s.metadata))
             tail.tail
           case m: MappingStart =>
             insertSequencePadding()
-            pushAndIncreaseIndent(new MappingStart(), m.metadata.anchor)
+            pushAndIncreaseIndent(new MappingStart(), properties(m.metadata))
             serializeMapping(tail)
           case s: SequenceStart =>
             insertSequencePadding()
-            pushAndIncreaseIndent(new SequenceStart(), s.metadata.anchor)
+            pushAndIncreaseIndent(new SequenceStart(), properties(s.metadata))
             serializeSequence(tail)
           case _ => serializeNode(tail)
         }
@@ -70,8 +71,22 @@ object PresenterImpl extends Presenter {
                 n -= 1
               }
             }
-            serializeScalar(s)
+            serializeScalar(s, key = true)
             sb.append(':')
+            serializeMapping(serializeNode(tail))
+          case a: Alias =>
+            // an alias used as a key: the space keeps the `:` out of the alias name
+            if (afterSequence) {
+              sb.append(' ')
+              afterSequence = false
+            } else {
+              var n = indent
+              while (n > 0) {
+                sb.append(' ')
+                n -= 1
+              }
+            }
+            sb.append('*').append(a.id.anchor).append(" :")
             serializeMapping(serializeNode(tail))
           case _: MappingEnd.type =>
             indent -= 2
@@ -136,45 +151,61 @@ object PresenterImpl extends Presenter {
       case _ => ()
     }
 
-    def serializeEmptyCollection(flow: String, anchor: Option[Anchor]): Unit = {
+    // `&anchor !tag` of a node, or null
+    def properties(metadata: NodeEventMetadata): String = {
+      val anchor = metadata.anchor
+      val tag    = metadata.tag.collect { case c: CustomTag => tagText(c.value) }
+      if (anchor.isEmpty && tag.isEmpty) null
+      else if (tag.isEmpty) "&" + anchor.get.anchor
+      else if (anchor.isEmpty) tag.get
+      else "&" + anchor.get.anchor + " " + tag.get
+    }
+
+    // local tags (`!foo`, `!<...>`) as they are; others (already resolved) in the verbatim form
+    def tagText(value: String): String =
+      if (value.startsWith("!")) value else "!<" + value + ">"
+
+    def serializeEmptyCollection(flow: String, props: String): Unit = {
       insertSequencePadding()
       if (sb.length() > 0) sb.append(' ')
       afterSequence = false
-      if (anchor.isDefined) sb.append('&').append(anchor.get.anchor).append(' ')
+      if (props ne null) sb.append(props).append(' ')
       sb.append(flow)
       sb.append(newline)
     }
 
     // The anchor of a block collection goes on the line of its parent (`key: &a`, `- &a`), the
     // entries on the following lines.
-    def pushAndIncreaseIndent(event: EventKind, anchor: Option[Anchor]) = {
+    def pushAndIncreaseIndent(event: EventKind, props: String) = {
       if (toplevelNode) {
         toplevelNode = false
-        if (anchor.isDefined) sb.append('&').append(anchor.get.anchor).append(newline)
+        if (props ne null) sb.append(props).append(newline)
       } else {
         indent += 2
-        if (anchor.isDefined) {
-          sb.append(" &").append(anchor.get.anchor).append(newline)
+        if (props ne null) {
+          sb.append(' ').append(props).append(newline)
           afterSequence = false
         } else if (!afterSequence) sb.append(newline)
       }
       stack.prepend(event)
     }
 
-    def serializeScalar(s: Scalar) = {
+    def serializeScalar(s: Scalar, key: Boolean = false) = {
       if (s.metadata.anchor.isDefined)
         sb.append('&').append(s.metadata.anchor.get.anchor).append(' ')
-      val value = s.value
-      val style = s.style
-      val tag   = s.metadata.tag
-      if (tag.isEmpty || tag.contains(Tag.str)) {
+      val value  = s.value
+      val style  = s.style
+      val tag    = s.metadata.tag
+      val custom = tag.exists(_.isInstanceOf[CustomTag])
+      if (custom) sb.append(tagText(tag.get.value)).append(' ')
+      if (custom || tag.isEmpty || tag.contains(Tag.str)) {
         if (
           (style eq ScalarStyle.DoubleQuoted) || (style eq ScalarStyle.Literal) ||
           (style eq ScalarStyle.Folded) || requiresDoubleQuoting(value)
         ) escapeDoubleQuoted(value)
         else if (style eq ScalarStyle.Plain) sb.append(value)
         else if (style eq ScalarStyle.SingleQuoted) escapeSingleQuoted(value)
-      } else if (tag.contains(Tag.nullTag)) sb.append("!!null")
+      } else if (tag.contains(Tag.nullTag)) sb.append(if (key) "!!null \"\"" else "!!null")
       else sb.append(value)
     }
 

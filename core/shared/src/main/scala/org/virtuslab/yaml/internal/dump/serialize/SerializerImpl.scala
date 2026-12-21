@@ -1,7 +1,9 @@
 package org.virtuslab.yaml.internal.dump.serialize
 
 import scala.collection.mutable.Builder
+import org.virtuslab.yaml.CustomTag
 import org.virtuslab.yaml.Node
+import org.virtuslab.yaml.Tag
 import org.virtuslab.yaml.internal.load.parse.Anchor
 import org.virtuslab.yaml.internal.load.parse.EventKind
 import org.virtuslab.yaml.internal.load.parse.EventKind._
@@ -46,6 +48,13 @@ object SerializerImpl extends Serializer {
     if ((name ne null) && anchors.alreadyWritten(node)) builder.addOne(new Alias(Anchor(name)))
     else {
       val anchor = if (name eq null) None else Some(Anchor(name))
+      // a tag that was written in the source and is not one of the core schema is kept
+      def collectionMetadata(tag: Tag): NodeEventMetadata =
+        new NodeEventMetadata(
+          anchor = anchor,
+          tag = if (tag.isInstanceOf[CustomTag]) Some(tag) else None
+        )
+      def hasProps(tag: Tag): Boolean = anchor.isDefined || tag.isInstanceOf[CustomTag]
       builder.addOne(node match {
         case scalar: Node.ScalarNode =>
           new Scalar(
@@ -54,7 +63,8 @@ object SerializerImpl extends Serializer {
           )
         case mapping: Node.MappingNode =>
           builder.addOne(
-            if (anchor.isEmpty) MappingStart else new MappingStart(NodeEventMetadata(anchor.get))
+            if (!hasProps(mapping.tag)) MappingStart
+            else new MappingStart(collectionMetadata(mapping.tag))
           )
           val it = mapping.mappings.iterator
           while (it.hasNext) {
@@ -65,7 +75,8 @@ object SerializerImpl extends Serializer {
           MappingEnd
         case sequence: Node.SequenceNode =>
           builder.addOne(
-            if (anchor.isEmpty) SequenceStart else new SequenceStart(NodeEventMetadata(anchor.get))
+            if (!hasProps(sequence.tag)) SequenceStart
+            else new SequenceStart(collectionMetadata(sequence.tag))
           )
           val it = sequence.nodes.iterator
           while (it.hasNext) convertNode(it.next(), builder, anchors)
