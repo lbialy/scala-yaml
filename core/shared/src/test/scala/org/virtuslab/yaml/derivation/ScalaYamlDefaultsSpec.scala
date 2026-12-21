@@ -1,0 +1,118 @@
+// Ported from kubuszok/kindlings: yaml-derivation/src/test/scala/hearth/kindlings/yamlderivation/ScalaYamlDefaultsSpec.scala
+// Copyright (c) the Kindlings authors (Mateusz Kubuszok and contributors), Apache License 2.0.
+package org.virtuslab.yaml
+package derivation
+
+import hearth.MacroSuite
+import org.virtuslab.yaml.{Node, YamlEncoder}
+import org.virtuslab.yaml.Node.{MappingNode, ScalarNode, SequenceNode}
+
+/** The default `YamlConfig` behaves as scala-yaml's own derivation (checked against it by `YamlOracleSpec` in
+  * upstream-oracle-tests): constructor defaults fill in absent fields, and sealed traits are untagged.
+  */
+final class ScalaYamlDefaultsSpec extends MacroSuite {
+
+  private def mappingOf(entries: (String, Node)*): Node =
+    MappingNode(entries.map { case (k, v) => (ScalarNode(k): Node) -> v }.toMap)
+
+  // A Double as scala-yaml's own encoder writes it on this platform (`toString`: `5.0` on the JVM, `5` on Scala.js)
+  private def double(d: Double): Node = YamlEncoder.forDouble.asNode(d)
+
+  group("defaults") {
+
+    test("absent fields with constructor defaults use them") {
+      YamlDecoder.decode[WithDefaults](mappingOf("name" -> ScalarNode("Alice"))) ==>
+        Right(WithDefaults("Alice", 25, true))
+    }
+
+    test("withoutUseDefaults: absent fields fail") {
+      implicit val config: YamlConfig = YamlConfig.default.withoutUseDefaults
+      assert(YamlDecoder.decode[WithDefaults](mappingOf("name" -> ScalarNode("Alice"))).isLeft)
+    }
+  }
+
+  group("sealed traits") {
+
+    test("subtypes are written untagged") {
+      YamlEncoder.encode[Shape](Circle(5.0)) ==> mappingOf("radius" -> double(5.0))
+    }
+
+    test("enums (sealed families of case objects) are written as their names by default") {
+      YamlEncoder.encode[CardinalDirection](North) ==> ScalarNode("North")
+      YamlDecoder.decode[CardinalDirection](ScalarNode("South")) ==> Right(South: CardinalDirection)
+      assert(YamlDecoder.decode[CardinalDirection](ScalarNode("Up")).isLeft)
+    }
+
+    test("withoutEnumAsStrings: case objects are written as empty mappings (scala-yaml 0.3.x)") {
+      implicit val config: YamlConfig = YamlConfig.default.withoutEnumAsStrings
+      YamlEncoder.encode[CardinalDirection](North) ==> mappingOf()
+    }
+
+    test("decoding tries each subtype; the first that decodes wins") {
+      YamlDecoder.decode[Shape](mappingOf("radius" -> double(5.0))) ==> Right(Circle(5.0): Shape)
+      YamlDecoder.decode[Shape](
+        mappingOf("width" -> ScalarNode("1"), "height" -> ScalarNode("2"))
+      ) ==>
+        Right(Rectangle(1.0, 2.0): Shape)
+    }
+
+    test(
+      "withoutEnumAsStrings: case objects decode from any mapping with scalar keys, as scala-yaml's empty products"
+    ) {
+      implicit val config: YamlConfig = YamlConfig.default.withoutEnumAsStrings
+      // The first subtype tried wins: in declaration order on Scala 3 (as scala-yaml), by name on Scala 2 (the same
+      // in every build: Scala 2 class files do not record the declaration order).
+      val isScala3                 = ScalaVersionSpecific.isScala3
+      val first: CardinalDirection = if (isScala3) North else East
+      YamlDecoder.decode[CardinalDirection](mappingOf()) ==> Right(first)
+      YamlDecoder.decode[CardinalDirection](mappingOf("any" -> ScalarNode("1"))) ==> Right(first)
+      val nonScalarKey: Node =
+        MappingNode(Map((SequenceNode(ScalarNode("k")): Node) -> (ScalarNode("v"): Node)))
+      assert(YamlDecoder.decode[CardinalDirection](nonScalarKey).isLeft)
+      assert(YamlDecoder.decode[CardinalDirection](ScalarNode("North")).isLeft)
+    }
+
+    test("withUntaggedSubtypes restores the default after withWrappedSubtypes") {
+      implicit val config: YamlConfig = YamlConfig.default.withWrappedSubtypes.withUntaggedSubtypes
+      YamlEncoder.encode[Shape](Circle(5.0)) ==> mappingOf("radius" -> double(5.0))
+    }
+
+    test("when no subtype decodes, the failure is scala-yaml's") {
+      val node        = mappingOf("side" -> ScalarNode("1"))
+      val Left(error) = YamlDecoder.decode[Shape](node): @unchecked
+      assert(error.getMessage.contains("Cannot parse"), error.getMessage)
+    }
+
+    test("withWrappedSubtypes: Kindlings 0.3.x single-key mappings") {
+      implicit val config: YamlConfig = YamlConfig.default.withWrappedSubtypes
+      YamlEncoder.encode[Shape](Circle(5.0)) ==> mappingOf(
+        "Circle" -> mappingOf("radius" -> double(5.0))
+      )
+      YamlDecoder.decode[Shape](mappingOf("Circle" -> mappingOf("radius" -> double(5.0)))) ==>
+        Right(Circle(5.0): Shape)
+    }
+
+    test(
+      "positional arguments of the 0.3.x fields still compile, the new fields get their defaults"
+    ) {
+      val configs: List[YamlConfig] = List(
+        new YamlConfig(identity, identity, None, false, false),
+        YamlConfig(identity[String], identity[String], None, false, false)
+      )
+      configs.foreach { config =>
+        config.useDefaults ==> false
+        config.wrappedSubtypes ==> false
+      }
+      // copy keeps the fields it is not given
+      val copied =
+        YamlConfig.default.withWrappedSubtypes
+          .copy(identity[String], identity[String], None, false, true)
+      copied.wrappedSubtypes ==> true
+    }
+
+    test("withoutUseDefaults and withWrappedSubtypes switch both defaults off") {
+      YamlConfig.default.withoutUseDefaults.useDefaults ==> false
+      YamlConfig.default.withWrappedSubtypes.wrappedSubtypes ==> true
+    }
+  }
+}

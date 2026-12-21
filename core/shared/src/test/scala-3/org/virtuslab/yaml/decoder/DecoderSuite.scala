@@ -356,6 +356,8 @@ class DecoderSuite extends munit.FunSuite:
   }
 
   test("decode into Map[Any, Any]") {
+    // Scala.js has no separate Float (5.5f is a Double there)
+    assume(3.0.toString == "3.0", "Float and Double are not distinct on Scala.js")
 
     val yaml =
       s"""|123: 321

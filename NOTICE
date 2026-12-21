@@ -1,0 +1,8 @@
+scala-yaml
+Copyright (c) VirtusLab
+
+This product includes software ported from Kindlings (https://github.com/kubuszok/kindlings),
+Copyright (c) the Kindlings authors (Mateusz Kubuszok and contributors), licensed under the Apache License 2.0:
+the Hearth-based derivation under core/shared/src/main/scala/org/virtuslab/yaml/internal/derivation
+(from kindlings' `yaml-derivation` and `derivation-commons` modules), YamlConfig, YamlKeyCodecs,
+YamlDecodingFailures and the `annotations`, `debug` and `policy` packages. Each ported file names its source file.

@@ -1,0 +1,74 @@
+// Ported from kubuszok/kindlings: yaml-derivation/src/main/scala/hearth/kindlings/yamlderivation/internal/compiletime/rules/DecoderUseImplicitWhenAvailableRule.scala
+// Copyright (c) the Kindlings authors (Mateusz Kubuszok and contributors), Apache License 2.0.
+// Modified for scala-yaml: package names, Scala 3.3 / released-API adjustments.
+package org.virtuslab.yaml.internal.derivation.compiletime
+package rules
+
+import hearth.MacroCommons
+import hearth.fp.effect.*
+import hearth.std.*
+
+import org.virtuslab.yaml.{YamlCodec, YamlDecoder}
+import org.virtuslab.yaml.ConstructError
+
+trait DecoderUseImplicitWhenAvailableRuleImpl {
+  this: DecoderMacrosImpl & MacroCommons & StdExtensions & AnnotationSupport =>
+
+  object DecoderUseImplicitWhenAvailableRule
+      extends DecoderDerivationRule("use implicit when available") {
+
+    // scala-yaml's companions expose the derivation entry points as `derived`: those are never used as user
+    // instances (they would recurse into the macro). The built-in `forInt` etc. are used.
+    lazy val ignoredImplicits: Seq[UntypedMethod] =
+      Type.of[YamlDecoder.type].unsortedMethodsNamed("derived").map(_.asUntyped) ++
+        Type.of[YamlCodec.type].unsortedMethodsNamed("derived").map(_.asUntyped)
+
+    /** scala-yaml's `YamlDecoder.forMap` is not used for a map: Kindlings derives maps itself, so that keys go through
+      * their key codecs (`YamlKeyDecoder`) instead of scala-yaml's `YamlDecoder[K]` (a user-provided instance for the
+      * whole map type is still used).
+      *
+      * Nor are its `forList`/`forSeq`/`forSet`: the derived collection decoding reports the same failure (the first
+      * failing item, or scala-yaml's failure for a node that is not a sequence), but stops at it instead of decoding
+      * every item first (and with `YamlConfig.withAccumulatingErrors` reports every failing item with its index).
+      */
+    lazy val ignoredImplicitsAndScalaYamlMaps: Seq[UntypedMethod] =
+      ignoredImplicits ++ List("forMap", "forList", "forSeq", "forSet").flatMap { name =>
+        Type.of[org.virtuslab.yaml.YamlDecoder.type].unsortedMethodsNamed(name).map(_.asUntyped)
+      }
+
+    def apply[A: DecoderCtx]: MIO[Rule.Applicability[Expr[Either[ConstructError, A]]]] =
+      Log.info(s"Attempting to use implicit YamlDecoder for ${Type[A].prettyPrint}") >> {
+        if (dctx.derivedType.exists(_.Underlying =:= Type[A]))
+          MIO.pure(
+            Rule.yielded(
+              s"The type ${Type[A].prettyPrint} is the type being derived, skipping implicit search"
+            )
+          )
+        else
+          summonUserInstanceOrFail(DTypes.YamlDecoder[A], ignoredImplicitsAndScalaYamlMaps)
+            .flatMap {
+              case Right(instanceExpr) => cacheAndUse[A](instanceExpr)
+              case Left(reason)        => yieldUnsupported[A](reason)
+            }
+      }
+
+    private def cacheAndUse[A: DecoderCtx](
+        instanceExpr: Expr[org.virtuslab.yaml.YamlDecoder[A]]
+    ): MIO[Rule.Applicability[Expr[Either[ConstructError, A]]]] =
+      Log.info(s"Found implicit decoder ${instanceExpr.prettyPrint}, using directly") >>
+        MIO.pure(Rule.matched(Expr.quote {
+          Expr
+            .splice(instanceExpr)
+            .construct(Expr.splice(dctx.node))(org.virtuslab.yaml.LoadSettings.empty)
+        }))
+
+    private def yieldUnsupported[A: DecoderCtx](
+        reason: String
+    ): MIO[Rule.Applicability[Expr[Either[ConstructError, A]]]] =
+      MIO.pure(
+        Rule.yielded(
+          s"The type ${Type[A].prettyPrint} does not have an implicit YamlDecoder instance: $reason"
+        )
+      )
+  }
+}

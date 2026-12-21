@@ -1,4 +1,5 @@
 import BuildHelper.*
+import com.typesafe.tools.mima.core.*
 
 def scala3Version        = "3.3.9"
 def scala2Version        = "2.13.18"
@@ -46,15 +47,58 @@ lazy val core = crossProject(JSPlatform, JVMPlatform, NativePlatform)
   .withoutSuffixFor(JVMPlatform)
   .settings(
     name := projectName,
+    scalacOptions ++= {
+      if (scalaBinaryVersion.value == "3") List("-language:implicitConversions")
+      else
+        List(
+          // The ported (Hearth) derivation uses Scala 3 syntax (`import x as Y`, `*` imports).
+          "-Xsource:3",
+          "-Wconf:cat=scala3-migration:s",
+          "-language:higherKinds",
+          "-language:implicitConversions",
+          "-Ytasty-reader"
+        )
+    },
+    resolvers += "Sonatype Central Snapshots" at "https://central.sonatype.com/repository/maven-snapshots/",
+    // `%%%`: the Scala.js / Scala Native artifacts on those platforms (with `%%` the tests are not even discovered there)
     libraryDependencies ++= List(
-      Deps.munit  % Test,
-      Deps.pprint % Test
+      "com.kubuszok"  %%% "hearth"       % Deps.hearthVersion,
+      "com.kubuszok"  %%% "hearth-munit" % Deps.hearthVersion % Test,
+      "org.scalameta" %%% "munit"        % Deps.munitVersion  % Test,
+      "com.lihaoyi"   %%% "pprint"       % Deps.pprintVersion % Test
     ),
+    libraryDependencies ++= {
+      if (scalaBinaryVersion.value == "3") List(compilerPlugin(Deps.hearthCrossQuotes))
+      else
+        List(
+          // The macros refer to `scala.reflect.macros`, which Hearth does not bring in.
+          "org.scala-lang" % "scala-reflect" % scalaVersion.value % Provided,
+          compilerPlugin("org.typelevel" % "kind-projector" % "0.13.4" cross CrossVersion.full)
+        )
+    },
     // add pprint conditionally only on local machines
     libraryDependencies ++= {
       if (isCI) Nil
-      else List(Deps.pprint)
+      else List("com.lihaoyi" %%% "pprint" % Deps.pprintVersion)
     }
+  )
+  .jvmSettings(
+    // binary compatibility of `core` (JVM) with the last release; see the report for the accepted breaks
+    mimaPreviousArtifacts := Set("org.virtuslab" %% "scala-yaml" % "0.3.3"),
+    mimaBinaryIssueFilters ++= Seq(
+      // Scala 3: the Mirror/inline macro internals of the old derivation (public only because `inline` needs it),
+      // replaced by the Hearth macros in `internal.derivation`. Source-compatible: `derived` keeps its signature.
+      ProblemFilters.exclude[MissingClassProblem]("org.virtuslab.yaml.DecoderMacros"),
+      ProblemFilters.exclude[MissingClassProblem]("org.virtuslab.yaml.DecoderMacros$"),
+      ProblemFilters.exclude[MissingClassProblem]("org.virtuslab.yaml.EncoderMacros"),
+      ProblemFilters.exclude[MissingTypesProblem]("org.virtuslab.yaml.YamlEncoder$"),
+      ProblemFilters.exclude[MissingTypesProblem]("org.virtuslab.yaml.YamlEncoderCrossCompanionCompat"),
+      // Already missing on `main` before the derivation work (the presenter escapes non-printable characters now).
+      ProblemFilters.exclude[DirectMissingMethodProblem]("org.virtuslab.yaml.YamlEncoder.isCharNonPrintable"),
+      ProblemFilters.exclude[DirectMissingMethodProblem]("org.virtuslab.yaml.YamlEncoder.escapeSpecialCharacters"),
+      // Already different on `main`: the event model of the parser, which is being rewritten separately.
+      ProblemFilters.exclude[Problem]("org.virtuslab.yaml.internal.load.*")
+    )
   )
   .settings(docsSettings)
 

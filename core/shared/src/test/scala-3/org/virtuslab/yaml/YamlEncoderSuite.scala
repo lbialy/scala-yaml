@@ -16,6 +16,8 @@ class YamlEncoderSpec extends munit.FunSuite {
   }
 
   test("mapping of sequences") {
+    // Scala.js prints 3.0 as "3" (https://www.scala-js.org/doc/semantics.html#tostring-of-float-double-and-unit)
+    assume(3.0.toString == "3.0", "Double.toString differs on Scala.js")
     case class Data(ints: Seq[Int], doubles: Seq[Double]) derives YamlCodec
 
     val data = Data(Seq(1, 2), Seq(3.0, 4.0))
