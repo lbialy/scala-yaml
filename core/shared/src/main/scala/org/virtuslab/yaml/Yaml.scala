@@ -2,7 +2,6 @@ package org.virtuslab
 
 import org.virtuslab.yaml.internal.dump.present.PresenterImpl
 import org.virtuslab.yaml.internal.dump.serialize.SerializerImpl
-import org.virtuslab.yaml.internal.load.DuplicateKeysCheck
 import org.virtuslab.yaml.internal.load.compose.ComposerImpl
 import org.virtuslab.yaml.internal.load.parse.Event
 import org.virtuslab.yaml.internal.load.parse.Parser
@@ -24,7 +23,6 @@ package object yaml {
         parser.getEvents().map(events => (events, parser.documentCount))
       }
       node <- composeOne(parsed._1, parsed._2, parseSettings)
-      node <- DuplicateKeysCheck(node, parseSettings.duplicateKeys)
     } yield node
 
   // `parseYaml` reads one document: what to do with a stream of several is a setting
@@ -63,10 +61,7 @@ package object yaml {
         parser.getEvents()
       }
       nodes <- ComposerImpl.multipleFromEvents(events, parseSettings)
-      checked <- nodes.foldLeft[Either[YamlError, List[Node]]](Right(Nil)) { (acc, node) =>
-        acc.flatMap(done => DuplicateKeysCheck(node, parseSettings.duplicateKeys).map(_ :: done))
-      }
-    } yield checked.reverse
+    } yield nodes
 
   /**
    * Parse a YAML document from the given [[String]], returning either [[YamlError]] or [[T]].

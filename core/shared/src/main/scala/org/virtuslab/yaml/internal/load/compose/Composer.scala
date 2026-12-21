@@ -3,6 +3,7 @@ package org.virtuslab.yaml.internal.load.compose
 import scala.annotation.tailrec
 import scala.collection.mutable
 import org.virtuslab.yaml.ComposerError
+import org.virtuslab.yaml.DuplicateKeys
 import org.virtuslab.yaml.ParseSettings
 import org.virtuslab.yaml.Node
 import org.virtuslab.yaml.Presentation
@@ -43,6 +44,7 @@ object ComposerImpl extends Composer {
       var events: List[Event],
       val maxDepth: Int,
       val maxAliases: Int,
+      val duplicateKeys: DuplicateKeys,
       private[this] var aliases: java.util.HashMap[Anchor, Node] = null
   ) {
     def getAliases: java.util.HashMap[Anchor, Node] = {
@@ -57,7 +59,12 @@ object ComposerImpl extends Composer {
       try
         new Right(
           composeNode(
-            new Context(events, settings.maxNestingDepth, settings.maxAliasesForCollections)
+            new Context(
+              events,
+              settings.maxNestingDepth,
+              settings.maxAliasesForCollections,
+              settings.duplicateKeys
+            )
           )
         )
       catch {
@@ -70,7 +77,12 @@ object ComposerImpl extends Composer {
       events: List[Event],
       settings: ParseSettings
   ): Either[YamlError, List[Node]] = {
-    val ctx = new Context(events, settings.maxNestingDepth, settings.maxAliasesForCollections)
+    val ctx = new Context(
+      events,
+      settings.maxNestingDepth,
+      settings.maxAliasesForCollections,
+      settings.duplicateKeys
+    )
 
     @tailrec
     def go(out: mutable.ListBuffer[Node]): List[Node] =
@@ -94,6 +106,20 @@ object ComposerImpl extends Composer {
       case err: ComposerError => new Left(err)
       case NonFatal(e)        => new Left(unexpected(e))
     }
+  }
+
+  private def duplicateKeyMessage(key: Node): String = {
+    val where = key.pos match {
+      case Some(range) =>
+        s" at line ${range.start.line}, column ${range.start.column}\n${range.errorMsg}"
+      case None => ""
+    }
+    val shown = key match {
+      case Node.ScalarNode(value, _) => s"'$value'"
+      case _                         => "(a collection)"
+    }
+    s"Duplicate key $shown in a mapping$where " +
+      "(set ParseSettings.withDuplicateKeys(DuplicateKeys.KeepLast) to allow it)"
   }
 
   // Whatever else goes wrong must not escape `parseYaml` as an exception.
@@ -253,6 +279,11 @@ object ComposerImpl extends Composer {
             case _: EventKind.MappingEnd.type
                 if top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null) =>
               val f = stack.pop().asInstanceOf[MapFrame]
+              // keys must be unique: fail, or keep the last value of a repeated key
+              if (ctx.duplicateKeys eq DuplicateKeys.Error) {
+                val duplicate = f.mappings.firstDuplicate()
+                if (duplicate ne null) throw new ComposerError(duplicateKeyMessage(duplicate))
+              } else f.mappings.keepLast()
               node = new Node.MappingNode(
                 f.mappings.result(),
                 Tag.map,

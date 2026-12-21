@@ -97,7 +97,8 @@ private[yaml] final class OrderedNodeMap private (
 private[yaml] object OrderedNodeMap {
 
   /** Up to this many entries a lookup scans instead of hashing. */
-  private final val ScanLimit = 8
+  private final val ScanLimit     = 8
+  private final val PairwiseLimit = 8
 
   /** Collects entries in order; `result()` hands the array over without copying when it is full. */
   final class Builder {
@@ -114,6 +115,88 @@ private[yaml] object OrderedNodeMap {
     def result(): OrderedNodeMap = {
       val exact = if (arr.length == 2 * size) arr else java.util.Arrays.copyOf(arr, 2 * size)
       new OrderedNodeMap(exact, size)
+    }
+
+    /** The second key of two equal keys among the entries so far, or null. */
+    def firstDuplicate(): Node =
+      if (size < 2) null
+      else if (size <= PairwiseLimit) {
+        var i = 1
+        while (i < size) {
+          val key = arr(2 * i)
+          var j   = 0
+          while (j < i) {
+            if (arr(2 * j) == key) return key.asInstanceOf[Node]
+            j += 1
+          }
+          i += 1
+        }
+        null
+      } else {
+        val slots = newSlots()
+        val mask  = slots.length - 1
+        var i     = 0
+        while (i < size) {
+          val key = arr(2 * i).asInstanceOf[Node]
+          var s   = slot(key, mask)
+          var at  = slots(s)
+          while (at != 0) {
+            if (arr(2 * (at - 1)) == key) return key
+            s = (s + 1) & mask
+            at = slots(s)
+          }
+          slots(s) = i + 1
+          i += 1
+        }
+        null
+      }
+
+    /**
+     * Leaves one entry per key: the first key (and its position) with the value of the last entry
+     * that has an equal key. Does nothing when the keys are distinct.
+     */
+    def keepLast(): Unit =
+      if (firstDuplicate() ne null) {
+        val slots = newSlots()
+        val mask  = slots.length - 1
+        val out   = new Array[AnyRef](arr.length)
+        var kept  = 0
+        var i     = 0
+        while (i < size) {
+          val key = arr(2 * i).asInstanceOf[Node]
+          var s   = slot(key, mask)
+          var at  = slots(s)
+          while ((at != 0) && !(out(2 * (at - 1)) == key)) {
+            s = (s + 1) & mask
+            at = slots(s)
+          }
+          if (at != 0) out(2 * (at - 1) + 1) = arr(2 * i + 1)
+          else {
+            out(2 * kept) = key
+            out(2 * kept + 1) = arr(2 * i + 1)
+            kept += 1
+            slots(s) = kept
+          }
+          i += 1
+        }
+        arr = out
+        size = kept
+      }
+
+    // open addressing over entry numbers (+1; 0 is free), at least twice as many slots as entries
+    private def newSlots(): Array[Int] = {
+      var n = 16
+      while (n < 2 * size) n <<= 1
+      new Array[Int](n)
+    }
+
+    // equal scalars have equal strings, and String caches its hash
+    private def slot(key: Node, mask: Int): Int = {
+      val h = key match {
+        case s: Node.ScalarNode => s.value.hashCode
+        case other              => other.hashCode
+      }
+      (h ^ (h >>> 16)) & mask
     }
   }
 }
