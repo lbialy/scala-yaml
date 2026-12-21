@@ -4,6 +4,7 @@ import scala.annotation.tailrec
 import scala.collection.{AbstractMapView, mutable}
 import scala.collection.immutable.ListMap
 import org.virtuslab.yaml.ComposerError
+import org.virtuslab.yaml.ParseSettings
 import org.virtuslab.yaml.Node
 import org.virtuslab.yaml.Range
 import org.virtuslab.yaml.Tag
@@ -22,15 +23,22 @@ import scala.jdk.CollectionConverters.MapHasAsScala
  * Returns either [[YamlError]] or [[Node]](s)
  */
 trait Composer {
-  def fromEvents(events: List[Event]): Either[YamlError, Node]
-  def multipleFromEvents(events: List[Event]): Either[YamlError, List[Node]]
+  def fromEvents(events: List[Event]): Either[YamlError, Node] =
+    fromEvents(events, ParseSettings.default)
+  def fromEvents(events: List[Event], settings: ParseSettings): Either[YamlError, Node]
+  def multipleFromEvents(events: List[Event]): Either[YamlError, List[Node]] =
+    multipleFromEvents(events, ParseSettings.default)
+  def multipleFromEvents(
+      events: List[Event],
+      settings: ParseSettings
+  ): Either[YamlError, List[Node]]
 }
 
 object ComposerImpl extends Composer {
   // A lightweight mutable wrapper avoiding `Result` allocation per event.
   private class Context(
       var events: List[Event],
-      val maxDepth: Int = NestingLimit.Default,
+      val maxDepth: Int,
       private[this] var aliases: java.util.HashMap[Anchor, Node] = null
   ) {
     def getAliases: java.util.HashMap[Anchor, Node] = {
@@ -39,18 +47,21 @@ object ComposerImpl extends Composer {
     }
   }
 
-  override def fromEvents(events: List[Event]): Either[YamlError, Node] =
+  override def fromEvents(events: List[Event], settings: ParseSettings): Either[YamlError, Node] =
     if (events eq Nil) new Left(new ComposerError("No events available"))
     else {
-      try new Right(composeNode(new Context(events)))
+      try new Right(composeNode(new Context(events, settings.maxNestingDepth)))
       catch {
         case err: ComposerError => new Left(err)
         case NonFatal(e)        => new Left(unexpected(e))
       }
     }
 
-  override def multipleFromEvents(events: List[Event]): Either[YamlError, List[Node]] = {
-    val ctx = new Context(events)
+  override def multipleFromEvents(
+      events: List[Event],
+      settings: ParseSettings
+  ): Either[YamlError, List[Node]] = {
+    val ctx = new Context(events, settings.maxNestingDepth)
 
     @tailrec
     def go(out: mutable.ListBuffer[Node]): List[Node] =
@@ -170,7 +181,7 @@ object ComposerImpl extends Composer {
           stack.peek() match {
             case _: SeqFrame => throw new ComposerError("Not found SequenceEnd event for sequence")
             case _: MapFrame => throw new ComposerError("Not found MappingEnd event for mapping")
-            case _           => throw new ComposerError("No events available")
+            case null        => throw new ComposerError("No events available")
           }
       }
     }

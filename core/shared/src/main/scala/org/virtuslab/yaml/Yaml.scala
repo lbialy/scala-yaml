@@ -13,24 +13,28 @@ package object yaml {
   /**
     * Parse YAML from the given string.
     */
-  def parseYaml(str: String): Either[YamlError, Node] =
+  def parseYaml(str: String)(implicit
+      parseSettings: ParseSettings = ParseSettings.default
+  ): Either[YamlError, Node] =
     for {
       events <- {
-        val parser = ParserImpl(Tokenizer.make(str))
+        val parser = ParserImpl(Tokenizer.make(str), parseSettings)
         parser.getEvents()
       }
-      node <- ComposerImpl.fromEvents(events)
+      node <- ComposerImpl.fromEvents(events, parseSettings)
     } yield node
 
   /** Parse multiple YAML documents from the given string.
     */
-  def parseManyYamls(str: String): Either[YamlError, List[Node]] =
+  def parseManyYamls(str: String)(implicit
+      parseSettings: ParseSettings = ParseSettings.default
+  ): Either[YamlError, List[Node]] =
     for {
       events <- {
-        val parser = ParserImpl(Tokenizer.make(str))
+        val parser = ParserImpl(Tokenizer.make(str), parseSettings)
         parser.getEvents()
       }
-      nodes <- ComposerImpl.multipleFromEvents(events)
+      nodes <- ComposerImpl.multipleFromEvents(events, parseSettings)
     } yield nodes
 
   /**
@@ -43,7 +47,8 @@ package object yaml {
    */
   def decodeYaml[T](str: String)(implicit
       c: YamlDecoder[T],
-      settings: LoadSettings = LoadSettings.empty
+      settings: LoadSettings = LoadSettings.empty,
+      parseSettings: ParseSettings = ParseSettings.default
   ): Either[YamlError, T] =
     for {
       node <- parseYaml(str)
@@ -56,7 +61,8 @@ package object yaml {
    */
   def decodeManyYamls[T](str: String)(implicit
       c: YamlDecoder[T],
-      settings: LoadSettings = LoadSettings.empty
+      settings: LoadSettings = LoadSettings.empty,
+      parseSettings: ParseSettings = ParseSettings.default
   ): Either[YamlError, List[T]] =
     parseManyYamls(str).flatMap { nodes =>
       @tailrec
@@ -85,7 +91,8 @@ package object yaml {
      */
     def as[T](implicit
         c: YamlDecoder[T],
-        settings: LoadSettings = LoadSettings.empty
+        settings: LoadSettings = LoadSettings.empty,
+        parseSettings: ParseSettings = ParseSettings.default
     ): Either[YamlError, T] = decodeYaml[T](str)
 
     /**
@@ -94,10 +101,13 @@ package object yaml {
      */
     def asMany[T](implicit
         c: YamlDecoder[T],
-        settings: LoadSettings = LoadSettings.empty
+        settings: LoadSettings = LoadSettings.empty,
+        parseSettings: ParseSettings = ParseSettings.default
     ): Either[YamlError, List[T]] = decodeManyYamls[T](str)
 
-    def asNode: Either[YamlError, Node] = parseYaml(str)
+    def asNode(implicit
+        parseSettings: ParseSettings = ParseSettings.default
+    ): Either[YamlError, Node] = parseYaml(str)
   }
 
   implicit class AnyOps[T](val t: T) extends AnyVal {

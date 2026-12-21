@@ -2,7 +2,7 @@ package org.virtuslab.yaml.internal.load.parse
 
 import scala.collection.mutable
 import scala.util.control.NonFatal
-import org.virtuslab.yaml.{ComposerError, ScannerError}
+import org.virtuslab.yaml.{ComposerError, ParseSettings, ScannerError}
 import org.virtuslab.yaml.internal.load.NestingLimit
 import org.virtuslab.yaml.{CoreSchemaTag, CustomTag, ParseError, Tag, YamlError}
 import org.virtuslab.yaml.internal.load.TagValue
@@ -99,7 +99,7 @@ private object Production {
  * ParseFlowPairValue            ::= mapping_value ParseFlowNode
  * 
 */
-final class ParserImpl private (in: Tokenizer) extends Parser {
+final class ParserImpl private (in: Tokenizer, maxDepth: Int) extends Parser {
   import Production._
 
   private val productions = mutable.ArrayDeque[Production](ParseStreamStart)
@@ -121,10 +121,10 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
     event.kind match {
       case _: EventKind.SequenceStart | _: EventKind.MappingStart =>
         depth += 1
-        if (depth > NestingLimit.Default) {
+        if (depth > maxDepth) {
           throw ScannerError.from(
             event.pos.getOrElse(in.peekTokenUnsafe().range),
-            NestingLimit.message(NestingLimit.Default)
+            NestingLimit.message(maxDepth)
           )
         }
       case _: EventKind.SequenceEnd.type | _: EventKind.MappingEnd.type => depth -= 1
@@ -516,5 +516,7 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
 }
 
 object ParserImpl {
-  def apply(in: Tokenizer): ParserImpl = new ParserImpl(in)
+  def apply(in: Tokenizer): ParserImpl = new ParserImpl(in, ParseSettings.default.maxNestingDepth)
+  def apply(in: Tokenizer, settings: ParseSettings): ParserImpl =
+    new ParserImpl(in, settings.maxNestingDepth)
 }
