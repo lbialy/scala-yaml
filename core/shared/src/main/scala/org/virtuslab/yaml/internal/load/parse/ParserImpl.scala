@@ -393,9 +393,9 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int) extends Parser {
     parseNodeAttributes(token) match {
       case (metadata, nextToken) =>
         nextToken.kind match {
-          case TokenKind.Scalar(value, style) =>
+          case TokenKind.Scalar(value, style, header) =>
             in.popToken()
-            Event(new EventKind.Scalar(value, style, metadata), token.range)
+            Event(new EventKind.Scalar(value, style, withHeader(metadata, header)), token.range)
           case TokenKind.Alias(alias) =>
             if (metadata.anchor.isEmpty) {
               in.popToken()
@@ -405,6 +405,9 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int) extends Parser {
             throw ParseError.from(TokenKind.Scalar.toString, token)
         }
     }
+
+  private def withHeader(metadata: NodeEventMetadata, header: Int): NodeEventMetadata =
+    if (header == 0) metadata else metadata.withBlockHeader(header)
 
   private def parseFlowNode(token: Token) =
     parseNode(token, couldParseBlockCollection = false)
@@ -442,7 +445,10 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int) extends Parser {
         Event(new EventKind.SequenceStart(metadata, flow = true), nextToken.range)
       case s: TokenKind.Scalar =>
         in.popToken()
-        Event(new EventKind.Scalar(s.value, s.scalarStyle, metadata), nextToken.range)
+        Event(
+          new EventKind.Scalar(s.value, s.scalarStyle, withHeader(metadata, s.blockHeader)),
+          nextToken.range
+        )
       case _ =>
         // An empty node keeps whatever tag/anchor the input gave it; the composer
         // resolves an untagged empty plain scalar to null.

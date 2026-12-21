@@ -374,10 +374,11 @@ private final class StringTokenizer(str: String) extends Tokenizer {
           if (ctx.isInBlockCollection && !ctx.allowSimpleKey) {
             throw ScannerError.from(in.range, "cannot start sequence")
           }
+          val dash = in.range
           in.skipCharacter() // skip '-'
           checkNoTabBeforeNestedSequence()
           ctx.allowKeys() // `- a: b` starts a mapping on the same line
-          queue.append(new Token(SequenceValue, in.range))
+          queue.append(new Token(SequenceValue, dash))
         } else if (c == '.' && in.column == 0 && isDocumentEnd) {
           in.skipN(3)
           var next = in.peek()
@@ -759,7 +760,15 @@ private final class StringTokenizer(str: String) extends Tokenizer {
       case Strip =>
     }
     ctx.allowKeys() // the scalar consumed its last line break
-    new Token(Scalar(sb.toString, if (folded) ScalarStyle.Folded else ScalarStyle.Literal), range)
+    val header = (chompingIndicator match {
+      case Clip  => 0
+      case Strip => 1
+      case Keep  => 2
+    }) * 10 + indentation.getOrElse(0)
+    new Token(
+      Scalar(sb.toString, if (folded) ScalarStyle.Folded else ScalarStyle.Literal, header),
+      range
+    )
   }
 
   private def isBlankRange(from: Int, until: Int): Boolean = {

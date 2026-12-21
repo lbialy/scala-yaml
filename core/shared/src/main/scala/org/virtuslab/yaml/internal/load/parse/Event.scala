@@ -58,13 +58,17 @@ object EventKind {
  * This could be:
  * - anchor
  * - tags (not yet supported)
+ * - for a block scalar, its header: the chomping indicator (0 clip, 1 strip, 2 keep) times 10 plus
+ *   the explicit indentation indicator (0 when there is none), as in `TokenKind.Scalar`
  */
 final case class NodeEventMetadata(
     anchor: Option[Anchor] = None,
-    tag: Option[Tag] = None
+    tag: Option[Tag] = None,
+    blockHeader: Int = 0
 ) {
-  def withAnchor(anchor: Anchor) = this.copy(anchor = new Some(anchor))
-  def withTag(tag: Tag)          = this.copy(tag = new Some(tag))
+  def withBlockHeader(header: Int) = this.copy(blockHeader = header)
+  def withAnchor(anchor: Anchor)   = this.copy(anchor = new Some(anchor))
+  def withTag(tag: Tag)            = this.copy(tag = new Some(tag))
 }
 
 object NodeEventMetadata {

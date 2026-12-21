@@ -2,6 +2,7 @@ package org.virtuslab.yaml
 package parser
 
 import org.virtuslab.yaml.internal.load.parse.EventKind._
+import org.virtuslab.yaml.internal.load.parse.NodeEventMetadata
 import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
 
 class ScalarSuite extends BaseYamlSuite {
@@ -99,8 +100,8 @@ class ScalarSuite extends BaseYamlSuite {
       StreamStart,
       DocumentStart(),
       SequenceStart(),
-      Scalar("explicit indent and chomp", ScalarStyle.Literal),
-      Scalar("chomp and explicit indent", ScalarStyle.Literal),
+      Scalar("explicit indent and chomp", ScalarStyle.Literal, NodeEventMetadata(blockHeader = 12)),
+      Scalar("chomp and explicit indent", ScalarStyle.Literal, NodeEventMetadata(blockHeader = 12)),
       SequenceEnd,
       DocumentEnd(),
       StreamEnd
@@ -117,7 +118,7 @@ class ScalarSuite extends BaseYamlSuite {
       StreamStart,
       DocumentStart(),
       SequenceStart(),
-      Scalar(" folded", ScalarStyle.Folded),
+      Scalar(" folded", ScalarStyle.Folded, NodeEventMetadata(blockHeader = 1)),
       SequenceEnd,
       DocumentEnd(),
       StreamEnd
@@ -147,7 +148,7 @@ class ScalarSuite extends BaseYamlSuite {
       Scalar("x"),
       MappingStart(),
       Scalar("description"),
-      Scalar("  two leading spaces\n", ScalarStyle.Literal),
+      Scalar("  two leading spaces\n", ScalarStyle.Literal, NodeEventMetadata(blockHeader = 2)),
       Scalar("range"),
       Scalar("R"),
       MappingEnd,
@@ -181,7 +182,7 @@ class ScalarSuite extends BaseYamlSuite {
       Scalar("a"),
       MappingStart(),
       Scalar("x"),
-      Scalar("  two leading spaces\n", ScalarStyle.Folded),
+      Scalar("  two leading spaces\n", ScalarStyle.Folded, NodeEventMetadata(blockHeader = 2)),
       Scalar("y"),
       Scalar("Q"),
       MappingEnd,
@@ -204,7 +205,7 @@ class ScalarSuite extends BaseYamlSuite {
       DocumentStart(),
       MappingStart(),
       Scalar("a"),
-      Scalar(" one leading space\n", ScalarStyle.Literal),
+      Scalar(" one leading space\n", ScalarStyle.Literal, NodeEventMetadata(blockHeader = 1)),
       Scalar("b"),
       Scalar("1"),
       MappingEnd,
@@ -388,7 +389,7 @@ class ScalarSuite extends BaseYamlSuite {
       Scalar("command"),
       SequenceStart(),
       Scalar("bash"),
-      Scalar("set -e\n\ntest\nyaml", ScalarStyle.Folded),
+      Scalar("set -e\n\ntest\nyaml", ScalarStyle.Folded, NodeEventMetadata(blockHeader = 10)),
       SequenceEnd,
       MappingEnd,
       DocumentEnd(),
@@ -433,7 +434,8 @@ class ScalarSuite extends BaseYamlSuite {
       Scalar(
         // should preserve line breaks and not consume next mapping (kind: v1)
         "-----BEGIN CERTIFICATE----- 0MTk0MVoXDenkKThvP7IS9q +Dzv5hG392KWh5f8xJNs4LbZyl901MeReiLrPH3w= -----END CERTIFICATE----\n\n\n",
-        ScalarStyle.Folded
+        ScalarStyle.Folded,
+        NodeEventMetadata(blockHeader = 20)
       ),
       Scalar("kind"),
       Scalar("v1"),
@@ -506,7 +508,8 @@ class ScalarSuite extends BaseYamlSuite {
       Scalar("certificate", ScalarStyle.Plain),
       Scalar(
         "-----BEGIN CERTIFICATE-----\n0MTk0MVoXDenkKThvP7IS9q\n+Dzv5hG392KWh5f8xJNs4LbZyl901MeReiLrPH3w=\n-----END CERTIFICATE----",
-        ScalarStyle.Literal
+        ScalarStyle.Literal,
+        NodeEventMetadata(blockHeader = 10)
       ),
       Scalar("kind", ScalarStyle.Plain),
       Scalar("v1", ScalarStyle.Plain),
@@ -536,7 +539,8 @@ class ScalarSuite extends BaseYamlSuite {
       Scalar("certificate", ScalarStyle.Plain),
       Scalar(
         "-----BEGIN CERTIFICATE-----\n0MTk0MVoXDenkKThvP7IS9q\n+Dzv5hG392KWh5f8xJNs4LbZyl901MeReiLrPH3w=\n-----END CERTIFICATE----\n\n\n",
-        ScalarStyle.Literal
+        ScalarStyle.Literal,
+        NodeEventMetadata(blockHeader = 20)
       ),
       Scalar("kind", ScalarStyle.Plain),
       Scalar("v1", ScalarStyle.Plain),
@@ -705,7 +709,8 @@ class ScalarSuite extends BaseYamlSuite {
       Scalar("example"),
       Scalar(
         "Several lines of text, with some \"quotes\" of various 'types', and also a blank line:\nand two blank lines:\n\nand some text with\n  extra indentation\non the next line, plus another line at the end.",
-        ScalarStyle.Folded
+        ScalarStyle.Folded,
+        NodeEventMetadata(blockHeader = 10)
       ),
       MappingEnd,
       DocumentEnd(),
@@ -733,7 +738,8 @@ class ScalarSuite extends BaseYamlSuite {
       Scalar("example"),
       Scalar(
         "Several lines of text, with some \"quotes\" of various 'types', and also a blank line:\nand two blank lines:\n\nand some text with\n  extra indentation\non the next line, plus another line at the end.\n\n\n",
-        ScalarStyle.Folded
+        ScalarStyle.Folded,
+        NodeEventMetadata(blockHeader = 20)
       ),
       MappingEnd,
       DocumentEnd(),
@@ -797,7 +803,8 @@ class ScalarSuite extends BaseYamlSuite {
       Scalar("example"),
       Scalar(
         "Several lines of text,\nwith some \"quotes\" of various 'types',\nand also a blank line:\n\nand two blank lines:\n\n\nand some text with\n  extra indentation\non the next line,\nplus another line at the end.",
-        ScalarStyle.Literal
+        ScalarStyle.Literal,
+        NodeEventMetadata(blockHeader = 10)
       ),
       MappingEnd,
       DocumentEnd(),
@@ -831,7 +838,8 @@ class ScalarSuite extends BaseYamlSuite {
       Scalar("example"),
       Scalar(
         "Several lines of text,\nwith some \"quotes\" of various 'types',\nand also a blank line:\n\nand two blank lines:\n\n\nand some text with\n  extra indentation\non the next line,\nplus another line at the end.\n\n\n",
-        ScalarStyle.Literal
+        ScalarStyle.Literal,
+        NodeEventMetadata(blockHeader = 20)
       ),
       MappingEnd,
       DocumentEnd(),

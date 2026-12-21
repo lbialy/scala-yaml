@@ -5,6 +5,8 @@ import scala.collection.mutable
 import org.virtuslab.yaml.ComposerError
 import org.virtuslab.yaml.ParseSettings
 import org.virtuslab.yaml.Node
+import org.virtuslab.yaml.Presentation
+import org.virtuslab.yaml.ScalarStyle
 import org.virtuslab.yaml.Range
 import org.virtuslab.yaml.Tag
 import org.virtuslab.yaml.YamlError
@@ -12,6 +14,8 @@ import org.virtuslab.yaml.internal.load.NestingLimit
 import org.virtuslab.yaml.internal.load.parse.Anchor
 import org.virtuslab.yaml.internal.load.parse.Event
 import org.virtuslab.yaml.internal.load.parse.EventKind
+import org.virtuslab.yaml.internal.load.parse.NodeEventMetadata
+import org.virtuslab.yaml.internal.load.reader.token.{ScalarStyle => InternalStyle}
 
 import scala.util.control.NonFatal
 import scala.jdk.CollectionConverters.MapHasAsScala
@@ -91,24 +95,82 @@ object ComposerImpl extends Composer {
     new ComposerError(s"Unexpected error while composing: ${e.getClass.getName}: ${e.getMessage}")
 
   // An open collection: the children composed so far.
-  private sealed abstract class Frame(val anchor: Option[Anchor])
-  private final class SeqFrame(anchor: Option[Anchor]) extends Frame(anchor) {
+  // `column` is where the entries of a block collection start (-1: flow, or unknown).
+  private sealed abstract class Frame(
+      val anchor: Option[Anchor],
+      val presentation: Presentation,
+      val column: Int
+  )
+  private final class SeqFrame(anchor: Option[Anchor], presentation: Presentation, column: Int)
+      extends Frame(anchor, presentation, column) {
     val children: mutable.ListBuffer[Node] = new mutable.ListBuffer[Node]
     var firstChildPos: Option[Range]       = None
   }
-  private final class MapFrame(anchor: Option[Anchor]) extends Frame(anchor) {
+  private final class MapFrame(anchor: Option[Anchor], presentation: Presentation, column: Int)
+      extends Frame(anchor, presentation, column) {
     val mappings: OrderedNodeMap.Builder = new OrderedNodeMap.Builder
     var key: Node                        = null // waiting for its value
     var firstChildPos: Option[Range]     = None
   }
+
+  private def scalarPresentation(s: EventKind.Scalar): Presentation = {
+    val style  = s.style
+    val shared = Presentation.scalar(publicStyle(style, s.metadata.blockHeader))
+    decorate(shared, s.metadata)
+  }
+
+  private def publicStyle(style: InternalStyle, header: Int): ScalarStyle =
+    if (style eq InternalStyle.Plain) ScalarStyle.Plain
+    else if (style eq InternalStyle.DoubleQuoted) ScalarStyle.DoubleQuoted
+    else if (style eq InternalStyle.SingleQuoted) ScalarStyle.SingleQuoted
+    else ScalarStyle.Block.byIndex((if (style eq InternalStyle.Folded) 30 else 0) + header)
+
+  // The anchor name and whether the tag was written; most nodes have neither.
+  private def decorate(p: Presentation, metadata: NodeEventMetadata): Presentation =
+    if (metadata eq NodeEventMetadata.empty) p
+    else {
+      val a = if (metadata.anchor.isDefined) p.withAnchor(metadata.anchor.get.anchor) else p
+      if (metadata.tag.isDefined) a.withExplicitTag(true) else a
+    }
+
+  // The presentation of a block collection whose entries start at `column`; `parent` is the
+  // open collection around it.
+  private def blockPresentation(
+      metadata: NodeEventMetadata,
+      pos: Option[Range],
+      parent: Frame
+  ): (Presentation, Int) =
+    pos match {
+      case Some(range) =>
+        val column       = range.start.column
+        val parentColumn = if ((parent eq null) || parent.column < 0) 0 else parent.column
+        (decorate(Presentation.blockCollection(column - parentColumn), metadata), column)
+      case None => (decorate(Presentation.empty, metadata), -1)
+    }
 
   /**
    * Composes one node. The open collections are on an explicit stack, not on the call stack, so
    * the depth of the document does not matter to the JVM; the nesting limit still applies.
    */
   private def composeNode(ctx: Context): Node = {
-    val stack = new java.util.ArrayDeque[Frame]
-    var done  = null: Node
+    val stack         = new java.util.ArrayDeque[Frame]
+    var done          = null: Node
+    var explicitStart = false
+    // the root node says whether `---` and `...` were written
+    def rootMarks(p: Presentation, parent: Frame): Presentation =
+      if (parent ne null) p
+      else {
+        val explicitEnd = ctx.events match {
+          case e :: _ =>
+            e.kind match {
+              case d: EventKind.DocumentEnd => d.explicit
+              case _                        => false
+            }
+          case _ => false
+        }
+        if (explicitStart || explicitEnd) p.withDocumentMarkers(explicitStart, explicitEnd) else p
+      }
+
     while (done eq null) {
       ctx.events match {
         case head :: tail =>
@@ -121,7 +183,8 @@ object ComposerImpl extends Composer {
                 case Some(t) => t
                 case _       => Tag.resolveTag(s.value, new Some(s.style))
               }
-              node = new Node.ScalarNode(s.value, tag, head.pos)
+              node =
+                new Node.ScalarNode(s.value, tag, head.pos, rootMarks(scalarPresentation(s), top))
               s.metadata.anchor match {
                 case Some(a) => ctx.getAliases.put(a, node)
                 case _       =>
@@ -129,23 +192,56 @@ object ComposerImpl extends Composer {
             case ss: EventKind.SequenceStart =>
               if (stack.size >= ctx.maxDepth)
                 throw new ComposerError(NestingLimit.message(ctx.maxDepth))
-              stack.push(new SeqFrame(ss.metadata.anchor))
+              if (ss.flow) {
+                stack.push(
+                  new SeqFrame(
+                    ss.metadata.anchor,
+                    decorate(Presentation.flowCollectionPresentation, ss.metadata),
+                    -1
+                  )
+                )
+              } else {
+                val (p, column) = blockPresentation(ss.metadata, head.pos, top)
+                stack.push(new SeqFrame(ss.metadata.anchor, p, column))
+              }
             case ms: EventKind.MappingStart =>
               if (stack.size >= ctx.maxDepth)
                 throw new ComposerError(NestingLimit.message(ctx.maxDepth))
-              stack.push(new MapFrame(ms.metadata.anchor))
+              if (ms.flow) {
+                stack.push(
+                  new MapFrame(
+                    ms.metadata.anchor,
+                    decorate(Presentation.flowCollectionPresentation, ms.metadata),
+                    -1
+                  )
+                )
+              } else {
+                val (p, column) = blockPresentation(ms.metadata, head.pos, top)
+                stack.push(new MapFrame(ms.metadata.anchor, p, column))
+              }
             case a: EventKind.Alias =>
               node = ctx.getAliases.get(a.id)
               if (node eq null) throw new ComposerError(s"There is no anchor for ${a.id} alias")
-            case _: EventKind.StreamStart.type | _: EventKind.DocumentStart =>
+            case _: EventKind.StreamStart.type =>
+            case ds: EventKind.DocumentStart   => explicitStart = ds.explicit
             case _: EventKind.SequenceEnd.type if top.isInstanceOf[SeqFrame] =>
               val f = stack.pop().asInstanceOf[SeqFrame]
-              node = new Node.SequenceNode(f.children.result(), Tag.seq, f.firstChildPos)
+              node = new Node.SequenceNode(
+                f.children.result(),
+                Tag.seq,
+                f.firstChildPos,
+                rootMarks(f.presentation, stack.peek())
+              )
               if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
             case _: EventKind.MappingEnd.type
                 if top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null) =>
               val f = stack.pop().asInstanceOf[MapFrame]
-              node = new Node.MappingNode(f.mappings.result(), Tag.map, f.firstChildPos)
+              node = new Node.MappingNode(
+                f.mappings.result(),
+                Tag.map,
+                f.firstChildPos,
+                rootMarks(f.presentation, stack.peek())
+              )
               if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
             case event => throw new ComposerError(s"Expected YAML node, but found: $event")
           }

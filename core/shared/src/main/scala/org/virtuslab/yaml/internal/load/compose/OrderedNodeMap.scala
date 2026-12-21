@@ -14,8 +14,8 @@ import org.virtuslab.yaml.Node
  * produces another map (`updated`, `removed`, `filter`, `map`, ...) returns a `VectorMap`, which
  * keeps the order as well.
  *
- * Keys are assumed distinct; the composer is the one place that builds this and it never hands
- * over two equal keys.
+ * The composer keeps every key it is given, also equal ones (what to do with duplicate keys is a
+ * separate decision): iteration shows them all, and a lookup finds the last one.
  */
 private[yaml] final class OrderedNodeMap private (
     private val entries: Array[AnyRef], // k0, v0, k1, v1, ...
@@ -47,10 +47,11 @@ private[yaml] final class OrderedNodeMap private (
 
   override def get(key: Node): Option[Node] =
     if (n <= ScanLimit) {
-      var i = 0
-      while (i < n) {
+      // from the end, so that the last of two equal keys wins, as it does through the index
+      var i = n - 1
+      while (i >= 0) {
         if (entries(2 * i) == key) return Some(entries(2 * i + 1).asInstanceOf[Node])
-        i += 1
+        i -= 1
       }
       None
     } else {
