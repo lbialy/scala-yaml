@@ -1,6 +1,7 @@
 package org.virtuslab.yaml.internal.load.reader
 
 import scala.annotation.{switch, tailrec}
+import org.virtuslab.yaml.Range
 import org.virtuslab.yaml.ScannerError
 import org.virtuslab.yaml.YamlError
 import org.virtuslab.yaml.internal.load.TagHandle
@@ -39,7 +40,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
 
   override def peekToken(): Either[YamlError, Token] = {
     val tokens = ctx.tokens
-    while (tokens.isEmpty) {
+    while (ctx.needMoreTokens()) {
       try appendNextTokens(tokens)
       catch {
         case e: ScannerError => return new Left(e)
@@ -50,50 +51,57 @@ private final class StringTokenizer(str: String) extends Tokenizer {
 
   override def peekTokenUnsafe(): Token = {
     val tokens = ctx.tokens
-    while (tokens.isEmpty) appendNextTokens(tokens)
+    while (ctx.needMoreTokens()) appendNextTokens(tokens)
     tokens.apply(0)
   }
 
-  override def popToken(): Token = ctx.tokens.removeHead()
+  override def popToken(): Token = {
+    ctx.tokensParsed += 1
+    ctx.tokens.removeHead()
+  }
 
   /**
-  * Plain keys have to be resolved in the same line they were created, otherwise they are ordinary tokens.
-  */
-  private def shouldPopPlainKeys: Boolean = {
-    val potentialKeys = ctx.potentialKeys
-    ctx.isInBlockCollection && potentialKeys.nonEmpty &&
-    potentialKeys.head.range.start.line != in.line
+   * Appends a token that may start an implicit key (scalar, anchor, tag, alias): when a simple
+   * key is allowed here the token becomes the candidate, and no other token can until a `:` or a
+   * new line. `start` is where the token began.
+   */
+  private def appendKeyToken(queue: mutable.ArrayDeque[Token], token: Token, start: Range): Unit = {
+    if (ctx.allowSimpleKey) ctx.saveSimpleKey(start)
+    ctx.allowSimpleKey = false
+    queue.append(token)
   }
 
   private def appendNextTokens(queue: mutable.ArrayDeque[Token]): Unit = {
     skipUntilNextToken()
+    ctx.dropStaleSimpleKeys()
     val closedBlockTokens = ctx.checkIndents(in.column)
-    if (closedBlockTokens ne Nil) {
-      ctx.popPotentialKeysTo(queue).appendAll(closedBlockTokens)
-    } else if (shouldPopPlainKeys) ctx.popPotentialKeysTo(queue)
+    if (closedBlockTokens ne Nil) queue.appendAll(closedBlockTokens)
     (in.peek(): @switch) match {
       case '[' =>
         in.skipCharacter()
         ctx.enterFlowSequence
-        ctx.isPlainKeyAllowed = true
-        ctx.popPotentialKeysTo(queue).append(new Token(FlowSequenceStart, in.range))
+        ctx.allowKeys()
+        queue.append(new Token(FlowSequenceStart, in.range))
       case ']' =>
         in.skipCharacter()
+        ctx.removeSimpleKey()
         ctx.leaveFlowSequence
-        ctx.popPotentialKeysTo(queue).append(new Token(FlowSequenceEnd, in.range))
+        ctx.allowSimpleKey = false
+        queue.append(new Token(FlowSequenceEnd, in.range))
       case '{' =>
         in.skipCharacter()
         ctx.enterFlowMapping
-        ctx.isPlainKeyAllowed = true
-        ctx.popPotentialKeysTo(queue).append(new Token(FlowMappingStart, in.range))
+        ctx.allowKeys()
+        queue.append(new Token(FlowMappingStart, in.range))
       case '}' =>
         in.skipCharacter()
+        ctx.removeSimpleKey()
         ctx.leaveFlowMapping
-        ctx.popPotentialKeysTo(queue).append(new Token(FlowMappingEnd, in.range))
+        ctx.allowSimpleKey = false
+        queue.append(new Token(FlowMappingEnd, in.range))
       case '&' =>
         val anchorToken = parseAnchorToken(false)
-        if (ctx.isPlainKeyAllowed) ctx.addPotentialKey(anchorToken)
-        else queue.append(anchorToken)
+        appendKeyToken(queue, anchorToken, anchorToken.range)
       case '!' =>
         val range = in.range
 
@@ -167,9 +175,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             }
             parseShorthandTag(c.toChar)
         })
-        val token = new Token(tag, range)
-        if (ctx.isPlainKeyAllowed) ctx.addPotentialKey(token)
-        else queue.append(token)
+        appendKeyToken(queue, new Token(tag, range), range)
       case '%' =>
         val range = in.range
         in.skipCharacter() // skip %
@@ -223,6 +229,8 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         }
       case '"' =>
         val sb = new java.lang.StringBuilder
+        // an escape sequence produces content: whitespace it yields is never folded away
+        var trimFloor = 0
 
         def hexValue(c: Int): Int =
           if (c >= '0' && c <= '9') c - 48
@@ -240,32 +248,31 @@ private final class StringTokenizer(str: String) extends Tokenizer {
               case 'n' =>
                 in.skipN(2)
                 sb.append('\n')
+                trimFloor = sb.length
                 readScalar()
               case 'r' =>
                 in.skipN(2)
                 sb.append('\r')
+                trimFloor = sb.length
                 readScalar()
               case 't' =>
                 in.skipN(2)
                 sb.append('\t')
+                trimFloor = sb.length
                 readScalar()
               case 'b' =>
                 in.skipN(2)
                 sb.append('\b')
+                trimFloor = sb.length
                 readScalar()
               case 'f' =>
                 in.skipN(2)
                 sb.append('\f')
+                trimFloor = sb.length
                 readScalar()
               case '\n' | '\r' =>
                 in.skipCharacter() // skip '\'
-                in.skipCharacter() // skip the line break
-                var done = false
-                while (!done) {
-                  if (in.peek() == '\t') checkTabIndent(allowComment = false)
-                  if (in.isWhite || in.isNewline) in.skipCharacter()
-                  else done = true
-                }
+                foldFlowBreak(sb, trimFloor, escaped = true)
                 checkNoDocumentMarkerInQuotedScalar()
                 readScalar()
               case 'u' =>
@@ -280,38 +287,22 @@ private final class StringTokenizer(str: String) extends Tokenizer {
                   in.skipN(2)
                   sb.append('u')
                 }
+                trimFloor = sb.length
                 readScalar()
               case EOF =>
                 throw ScannerError.from(in.range, "Unterminated double quoted scalar")
               case c =>
                 in.skipN(2)
                 sb.append(c.toChar)
+                trimFloor = sb.length
                 readScalar()
             }
           case EOF =>
             throw ScannerError.from(in.range, "Unterminated double quoted scalar")
           case c =>
             if (in.isNewline) {
-              in.skipCharacter()
-              var emptyLines = 0
-              var continue   = true
-              while (continue) {
-                if (in.peek() == '\t') checkTabIndent(allowComment = false)
-                if (in.isWhite) in.skipCharacter()
-                else if (in.isNewline) {
-                  emptyLines += 1
-                  in.skipCharacter()
-                } else continue = false
-              }
+              foldFlowBreak(sb, trimFloor, escaped = false)
               checkNoDocumentMarkerInQuotedScalar()
-              if (emptyLines == 0) sb.append(' ')
-              else {
-                var i = 0
-                while (i < emptyLines) {
-                  sb.append('\n')
-                  i += 1
-                }
-              }
             } else {
               in.skipCharacter()
               sb.append(c.toChar)
@@ -319,13 +310,11 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             readScalar()
         }
 
-        val isPlainKeyAllowed = ctx.isPlainKeyAllowed
-        val range             = in.range
+        val range = in.range
         in.skipCharacter() // skip opening double quote
         val scalarToken =
           new Token(Scalar(readScalar(), ScalarStyle.DoubleQuoted), range.withEndPos(in.pos))
-        if (isPlainKeyAllowed) ctx.addPotentialKey(scalarToken)
-        else queue.append(scalarToken)
+        appendKeyToken(queue, scalarToken, range)
       case '\'' =>
         val sb = new java.lang.StringBuilder
 
@@ -344,26 +333,8 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             throw ScannerError.from(in.range, "Unterminated single quoted scalar")
           case c =>
             if (in.isNewline) {
-              in.skipCharacter()
-              var emptyLines = 0
-              var continue   = true
-              while (continue) {
-                if (in.peek() == '\t') checkTabIndent(allowComment = false)
-                if (in.isWhite) in.skipCharacter()
-                else if (in.isNewline) {
-                  emptyLines += 1
-                  in.skipCharacter()
-                } else continue = false
-              }
+              foldFlowBreak(sb, 0, escaped = false)
               checkNoDocumentMarkerInQuotedScalar()
-              if (emptyLines == 0) sb.append(' ')
-              else {
-                var i = 0
-                while (i < emptyLines) {
-                  sb.append('\n')
-                  i += 1
-                }
-              }
             } else {
               in.skipCharacter()
               sb.append(c.toChar)
@@ -371,13 +342,11 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             readScalar()
         }
 
-        val isPlainKeyAllowed = ctx.isPlainKeyAllowed
-        val range             = in.range
+        val range = in.range
         in.skipCharacter() // skip single quote
         val scalarToken =
           new Token(Scalar(readScalar(), ScalarStyle.SingleQuoted), range.withEndPos(in.pos))
-        if (isPlainKeyAllowed) ctx.addPotentialKey(scalarToken)
-        else queue.append(scalarToken)
+        appendKeyToken(queue, scalarToken, range)
       case '>' =>
         val sb    = new java.lang.StringBuilder
         val range = in.range
@@ -403,7 +372,6 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         ): String = {
           in.peek() match {
             case _ if in.isNewline =>
-              ctx.isPlainKeyAllowed = true
               if (in.isNextNewline) {
                 while (in.isNextNewline) {
                   in.skipCharacter()
@@ -472,6 +440,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         val chompedScalar =
           if (isDocumentMarker) ""
           else chompingIndicator.removeBlankLinesAtEnd(readFolded())
+        ctx.allowKeys() // the scalar consumed its last line break
         queue.append(new Token(Scalar(chompedScalar, ScalarStyle.Folded), range))
       case '|' =>
         val sb    = new java.lang.StringBuilder
@@ -496,7 +465,6 @@ private final class StringTokenizer(str: String) extends Tokenizer {
           if (in.peek() == EOF) sb.toString
           else if (in.isNewline) {
             sb.append(in.read())
-            ctx.isPlainKeyAllowed = true
             skipUntilNextIndent(foldedIndent)
             if (!(in.isWhite || in.isNewline) && in.column != foldedIndent || isDocumentMarker)
               sb.toString
@@ -509,34 +477,33 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         val chompedScalar =
           if (isDocumentMarker) ""
           else chompingIndicator.removeBlankLinesAtEnd(readLiteral())
+        ctx.allowKeys() // the scalar consumed its last line break
         queue.append(new Token(Scalar(chompedScalar, ScalarStyle.Literal), range))
       case '*' =>
         val aliasToken = parseAnchorToken(true)
-        if (ctx.isPlainKeyAllowed) ctx.addPotentialKey(aliasToken)
-        else queue.append(aliasToken)
+        appendKeyToken(queue, aliasToken, aliasToken.range)
       case ',' =>
         in.skipCharacter()
-        ctx.isPlainKeyAllowed = true
-        ctx.popPotentialKeysTo(queue).append(new Token(Comma, in.range))
+        ctx.removeSimpleKey()
+        ctx.allowKeys()
+        queue.append(new Token(Comma, in.range))
       case EOF =>
-        ctx
-          .popPotentialKeysTo(queue)
+        ctx.clearSimpleKeys()
+        ctx.allowSimpleKey = false
+        queue
           .appendAll(ctx.checkIndents(-1))
           .append(new Token(StreamEnd, in.range))
       case c =>
-        if (
-          c == ':' && (in.isNextBlankOrEnd || (ctx.isInFlowCollection && ctx.isPlainKeyAllowed))
-        ) {
+        if (c == ':' && (in.isNextBlankOrEnd || (ctx.isInFlowCollection && !ctx.afterColon))) {
           in.skipCharacter() // skip
           val mappingValueToken = new Token(MappingValue, in.range)
-          if (ctx.isInBlockCollection) {
-            val potentialKeys = ctx.potentialKeys
-            if (potentialKeys.isEmpty) {
-              throw ScannerError.from("Not found expected key for value", mappingValueToken)
-            }
-            val firstSimpleKey = potentialKeys.head
-            val start          = firstSimpleKey.start
-            if (ctx.indent < start.column) {
+          if (ctx.hasSimpleKey) {
+            val keyStart = ctx.simpleKeyStart
+            val start    = keyStart.start
+            val index    = ctx.simpleKeyIndex
+            ctx.takeSimpleKey()
+            queue.insert(index, new Token(MappingKey, in.range))
+            if (ctx.isInBlockCollection && ctx.indent < start.column) {
               if (start.line == documentStartLine) {
                 throw ScannerError.from(
                   "Block mapping is not allowed on the document start line",
@@ -544,18 +511,15 @@ private final class StringTokenizer(str: String) extends Tokenizer {
                 )
               }
               ctx.addIndent(start.column)
-              queue.append(new Token(MappingStart, firstSimpleKey.range))
+              queue.insert(index, new Token(MappingStart, keyStart))
             }
-            firstSimpleKey.end match {
-              case Some(end) if end.line > start.line =>
-                throw ScannerError.from("Mapping value is not allowed", mappingValueToken)
-              case _ =>
-            }
-          }
-          ctx.isPlainKeyAllowed = false
-          ctx
-            .popPotentialKeysTo(queue.append(new Token(MappingKey, in.range)))
-            .append(mappingValueToken)
+          } else if (ctx.isInBlockCollection) {
+            // an empty key is not supported yet (group D)
+            throw ScannerError.from("Not found expected key for value", mappingValueToken)
+          } else queue.append(new Token(MappingKey, in.range))
+          ctx.allowSimpleKey = false
+          ctx.afterColon = true
+          queue.append(mappingValueToken)
         } else if (c == '-' && in.column == 0 && isDocumentStart) {
           documentStartLine = in.line
           in.skipN(if (in.peek(3) == EOF) 3 else 4)
@@ -566,12 +530,13 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             ctx.addIndent(in.column)
             queue.append(new Token(SequenceStart, in.range))
           }
-          if (ctx.isInBlockCollection && !ctx.isPlainKeyAllowed) {
+          if (ctx.isInBlockCollection && !ctx.allowSimpleKey) {
             throw ScannerError.from(in.range, "cannot start sequence")
           }
           in.skipCharacter() // skip '-'
           checkNoTabBeforeNestedSequence()
-          ctx.popPotentialKeysTo(queue).append(new Token(SequenceValue, in.range))
+          ctx.allowKeys() // `- a: b` starts a mapping on the same line
+          queue.append(new Token(SequenceValue, in.range))
         } else if (c == '.' && in.column == 0 && isDocumentEnd) {
           in.skipN(3)
           var next = in.peek()
@@ -620,15 +585,9 @@ private final class StringTokenizer(str: String) extends Tokenizer {
 
           @tailrec
           def readLines(sb: java.lang.StringBuilder): String = {
-            ctx.isPlainKeyAllowed = true
-            if (in.isNextNewline) {
-              while (in.isNextNewline) {
-                in.skipCharacter()
-                sb.append('\n')
-              }
-            } else sb.append(' ')
-            skipUntilNextToken()
-            if (in.column > ctx.indent) {
+            foldFlowBreak(sb, 0, escaped = false, commentEnds = true)
+            // a comment, a document marker or less indentation ends the scalar
+            if (in.column > ctx.indent && !in.isEnd && in.peek() != '#') {
               val from = in.offset
               skipLine()
               sb.append(str, from, in.offset)
@@ -644,12 +603,13 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             else str.substring(from, in.offset)
           }
 
-          val isPlainKeyAllowed = ctx.isPlainKeyAllowed
-          val range             = in.range
+          val range     = in.range
+          val startLine = in.line
           val scalarToken =
             new Token(Scalar(readScalar().trim, ScalarStyle.Plain), range.withEndPos(in.pos))
-          if (isPlainKeyAllowed) ctx.addPotentialKey(scalarToken)
-          else queue.append(scalarToken)
+          appendKeyToken(queue, scalarToken, range)
+          // a scalar that ended on a later line has consumed the line break
+          if (in.line != startLine) ctx.allowKeys()
         }
     }
   }
@@ -774,7 +734,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
       Chars.isWhite(c) || Chars.isBreak(c)
     }) {
       if (c == '\t') checkTabIndent(allowComment = true)
-      else if (Chars.isBreak(c)) ctx.isPlainKeyAllowed = true
+      else if (Chars.isBreak(c)) ctx.allowKeys()
       in.skipCharacter()
     }
   }
@@ -868,7 +828,48 @@ private final class StringTokenizer(str: String) extends Tokenizer {
   def skipUntilNextIndent(indentBlock: Int): Unit =
     while (in.peek() == ' ' && in.column < indentBlock) in.skipCharacter()
 
-  def skipUntilNextChar() = in.skipWhitespaces()
+  /**
+   * Flow line folding (YAML 1.2.2, 6.5), shared by plain, single-quoted and double-quoted
+   * scalars (`commentEnds`: a `#` line ends the scalar instead of being content). The cursor is on a
+   * line break inside the scalar. The white space that ended the
+   * line is dropped from `sb` (but not below `trimFloor`: what an escape produced stays), the break
+   * and the empty lines after it are consumed together with the indentation of the first
+   * non-empty line, and the result is one space (no empty line) or one `\n` per empty line. An
+   * escaped break (`\` before it) is not content: it yields no space, and the white space before
+   * it is kept.
+   */
+  private def foldFlowBreak(
+      sb: java.lang.StringBuilder,
+      trimFloor: Int,
+      escaped: Boolean,
+      commentEnds: Boolean = false
+  ): Unit = {
+    if (!escaped) {
+      var end = sb.length
+      while (end > trimFloor && Chars.isWhite(sb.charAt(end - 1))) end -= 1
+      sb.setLength(end)
+    }
+    in.skipCharacter() // the line break
+    var emptyLines = 0
+    var continue   = true
+    while (continue) {
+      if (in.peek() == '\t') checkTabIndent(allowComment = commentEnds)
+      if (in.isWhite) in.skipCharacter()
+      else if (in.isNewline) {
+        emptyLines += 1
+        in.skipCharacter()
+      } else continue = false
+    }
+    if (emptyLines == 0) {
+      if (!escaped) sb.append(' ')
+    } else {
+      var i = 0
+      while (i < emptyLines) {
+        sb.append('\n')
+        i += 1
+      }
+    }
+  }
 
   private def skipComment(): Unit =
     while (in.peek() != EOF && !in.isNewline) in.skipCharacter()

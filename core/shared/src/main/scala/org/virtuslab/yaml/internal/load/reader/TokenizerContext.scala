@@ -2,13 +2,37 @@ package org.virtuslab.yaml.internal.load.reader
 
 import scala.collection.mutable
 
+import org.virtuslab.yaml.Range
+import org.virtuslab.yaml.ScannerError
 import org.virtuslab.yaml.internal.load.reader.token.Token
 import org.virtuslab.yaml.internal.load.reader.token.TokenKind._
 
-private[reader] case class TokenizerContext(reader: Reader) {
+private[reader] final class TokenizerContext(reader: Reader) {
+
+  /** Tokens scanned and not yet handed to the parser. */
   val tokens = mutable.ArrayDeque.empty[Token]
 
-  var isPlainKeyAllowed: Boolean      = true
+  /** How many tokens were handed to the parser: `tokensParsed + i` numbers `tokens(i)`. */
+  var tokensParsed = 0
+
+  /**
+    * A simple key (an implicit mapping key) may start here: true at a line start and after `-`,
+    * `,`, `[` and `{`; false after a scalar, an anchor, a tag, an alias and `:`.
+    */
+  var allowSimpleKey: Boolean = true
+
+  /**
+    * In a flow collection `:` is an indicator at the start of a token unless the previous
+    * indicator on this line was `:` too.
+    */
+  var afterColon: Boolean = false
+
+  /** A simple key may start here, and `:` is an indicator again. */
+  def allowKeys(): Unit = {
+    allowSimpleKey = true
+    afterColon = false
+  }
+
   private[this] var indentations      = new Array[Int](8)
   private[this] var indentationSize   = 0
   private[this] var flowSequenceLevel = 0
@@ -24,33 +48,115 @@ private[reader] case class TokenizerContext(reader: Reader) {
   }
   def removeLastIndent(): Unit = if (indentationSize > 0) indentationSize -= 1
 
-  /**
-    * Stores tokens which might be assosiated with simple key (scalar). Such key might start with
-    * - tag
-    * - anchor
-    * - alias
-    * - scalar
-    */
-  val potentialKeys                     = mutable.ArrayDeque.empty[Token]
-  def addPotentialKey(key: Token): Unit = potentialKeys.addOne(key)
-  def popPotentialKeys(): List[Token] =
-    if (potentialKeys.isEmpty) Nil
-    else potentialKeys.removeAll().toList
-  def potentialKeyOpt: Option[Token] = potentialKeys.headOption
+  // Simple key table. Slot 0 is the block context, every open flow collection adds one slot.
+  // A slot holds at most one candidate: the first token of a possible implicit key. It is
+  // identified by its token number, so a token can be inserted in front of it when the `:`
+  // arrives, however many tokens (anchor, tag, ...) the key has.
+  private[this] var keyLevel               = 0
+  private[this] var keyPossible            = new Array[Boolean](8)
+  private[this] var keyRequired            = new Array[Boolean](8)
+  private[this] var keyTokenNumber         = new Array[Int](8)
+  private[this] var keyStart: Array[Range] = new Array[Range](8)
+
+  /** A simple key must not be longer than this many characters (YAML 1.2.2, 7.4.2). */
+  private final val MaxSimpleKeyLength = 1024
 
   /**
-    * Moves potential keys to the given queue without intermediate collections.
+    * Saves the token that is about to be appended to the queue (it has the number
+    * `tokensParsed + tokens.length`) as the candidate for a simple key at the current level.
+    * `start` is where the token begins.
     */
-  def popPotentialKeysTo(queue: mutable.ArrayDeque[Token]): mutable.ArrayDeque[Token] = {
-    if (potentialKeys.nonEmpty) {
-      queue.addAll(potentialKeys)
-      potentialKeys.clear()
-    }
-    queue
+  def saveSimpleKey(start: Range): Unit = {
+    removeSimpleKey()
+    val l = keyLevel
+    keyPossible(l) = true
+    // a token at the indentation of its block mapping can only be a key
+    keyRequired(l) = !isInFlowCollection && indent == start.start.column
+    keyTokenNumber(l) = tokensParsed + tokens.length
+    keyStart(l) = start
   }
 
-  def needMoreTokens(): Boolean =
-    tokens.isEmpty || potentialKeys.nonEmpty
+  /** Drops the candidate of the current level; an error when it had to be a key. */
+  def removeSimpleKey(): Unit = {
+    val l = keyLevel
+    if (keyPossible(l)) {
+      if (keyRequired(l)) {
+        throw ScannerError.from(keyStart(l), "Could not find expected ':' after a mapping key")
+      }
+      keyPossible(l) = false
+    }
+  }
+
+  /**
+    * A block-level candidate on an earlier line than the cursor, or more than 1024 characters
+    * before it, can no longer become a key. Inside flow collections a key may span lines
+    * (YAML 1.2.2, 7.4.2), so those candidates stay until a `:`, `,` or the closing bracket.
+    */
+  def dropStaleSimpleKeys(): Unit =
+    if (keyPossible(0)) {
+      val start = keyStart(0).start
+      if (start.line < reader.line || start.offset + MaxSimpleKeyLength < reader.offset) {
+        if (keyRequired(0)) {
+          throw ScannerError.from(keyStart(0), "Could not find expected ':' after a mapping key")
+        }
+        keyPossible(0) = false
+      }
+    }
+
+  /** Drops every candidate, at the end of the stream and at document boundaries. */
+  def clearSimpleKeys(): Unit = {
+    removeSimpleKey()
+    var l = 0
+    while (l <= keyLevel) {
+      keyPossible(l) = false
+      l += 1
+    }
+  }
+
+  def hasSimpleKey: Boolean = keyPossible(keyLevel)
+
+  /** Range of the first token of the candidate at the current level. */
+  def simpleKeyStart: Range = keyStart(keyLevel)
+
+  /** Position in `tokens` of the first token of the candidate at the current level. */
+  def simpleKeyIndex: Int = keyTokenNumber(keyLevel) - tokensParsed
+
+  /** Takes the candidate at the current level; the caller inserts the key token. */
+  def takeSimpleKey(): Unit = keyPossible(keyLevel) = false
+
+  /**
+    * The parser may not see the head of the queue while it can still turn out to be the start of
+    * a key: a `MappingKey` would have to be put in front of it.
+    */
+  def needMoreTokens(): Boolean = {
+    if (tokens.isEmpty) true
+    else {
+      var l = 0
+      while (l <= keyLevel) {
+        if (keyPossible(l) && keyTokenNumber(l) == tokensParsed) return true
+        l += 1
+      }
+      false
+    }
+  }
+
+  private def pushKeyLevel(): Unit = {
+    keyLevel += 1
+    if (keyLevel == keyPossible.length) {
+      val n = keyLevel << 1
+      keyPossible = java.util.Arrays.copyOf(keyPossible, n)
+      keyRequired = java.util.Arrays.copyOf(keyRequired, n)
+      keyTokenNumber = java.util.Arrays.copyOf(keyTokenNumber, n)
+      keyStart = java.util.Arrays.copyOf(keyStart, n)
+    }
+    keyPossible(keyLevel) = false
+  }
+
+  private def popKeyLevel(): Unit =
+    if (keyLevel > 0) {
+      keyPossible(keyLevel) = false
+      keyLevel -= 1
+    }
 
   def checkIndents(current: Int): List[Token] =
     if (current < indent) {
@@ -58,11 +164,23 @@ private[reader] case class TokenizerContext(reader: Reader) {
       new Token(BlockEnd, reader.range) :: checkIndents(current)
     } else Nil
 
-  def enterFlowSequence: Unit = flowSequenceLevel += 1
-  def leaveFlowSequence: Unit = flowSequenceLevel -= 1
+  def enterFlowSequence: Unit = {
+    flowSequenceLevel += 1
+    pushKeyLevel()
+  }
+  def leaveFlowSequence: Unit = {
+    flowSequenceLevel -= 1
+    popKeyLevel()
+  }
 
-  def enterFlowMapping: Unit = flowMappingLevel += 1
-  def leaveFlowMapping: Unit = flowMappingLevel -= 1
+  def enterFlowMapping: Unit = {
+    flowMappingLevel += 1
+    pushKeyLevel()
+  }
+  def leaveFlowMapping: Unit = {
+    flowMappingLevel -= 1
+    popKeyLevel()
+  }
 
   def isAllowedSpecialCharacter(char: Int): Boolean =
     if ((char == ',' || char == '}') && flowMappingLevel > 0) false
@@ -75,13 +193,13 @@ private[reader] case class TokenizerContext(reader: Reader) {
 
   def isInBlockCollection: Boolean = !isInFlowCollection
 
-  def parseDocumentStart(indent: Int): List[Token] =
+  def parseDocumentStart(indent: Int): List[Token] = {
+    clearSimpleKeys()
     checkIndents(-1) :+ new Token(DocumentStart, reader.range)
+  }
 
-  def parseDocumentEnd(): List[Token] =
-    popPotentialKeys() ++ checkIndents(-1) :+ new Token(DocumentEnd, reader.range)
-}
-
-private[reader] object TokenizerContext {
-  def apply(in: String): TokenizerContext = new TokenizerContext(new StringReader(in))
+  def parseDocumentEnd(): List[Token] = {
+    clearSimpleKeys()
+    checkIndents(-1) :+ new Token(DocumentEnd, reader.range)
+  }
 }
