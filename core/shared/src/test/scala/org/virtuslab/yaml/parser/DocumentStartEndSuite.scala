@@ -172,7 +172,7 @@ class DocumentStartEndSpec extends BaseYamlSuite {
       Scalar("1"),
       DocumentEnd(),
       DocumentStart(explicit = true),
-      Scalar("", ScalarStyle.Plain, NodeEventMetadata.apply(Tag.nullTag)),
+      Scalar("", ScalarStyle.Plain, NodeEventMetadata.empty),
       DocumentEnd(),
       StreamEnd
     )
@@ -198,7 +198,7 @@ class DocumentStartEndSpec extends BaseYamlSuite {
     val expectedEvents = List(
       StreamStart,
       DocumentStart(explicit = true),
-      Scalar("", ScalarStyle.Plain, NodeEventMetadata.apply(Tag.nullTag)),
+      Scalar("", ScalarStyle.Plain, NodeEventMetadata.empty),
       DocumentEnd(),
       StreamEnd
     )
@@ -224,7 +224,7 @@ class DocumentStartEndSpec extends BaseYamlSuite {
       Scalar("hello"),
       DocumentEnd(),
       DocumentStart(explicit = true),
-      Scalar("", ScalarStyle.Plain, NodeEventMetadata.apply(Tag.nullTag)),
+      Scalar("", ScalarStyle.Plain, NodeEventMetadata.empty),
       DocumentEnd(),
       StreamEnd
     )
@@ -243,7 +243,7 @@ class DocumentStartEndSpec extends BaseYamlSuite {
       MappingEnd,
       DocumentEnd(),
       DocumentStart(explicit = true),
-      Scalar("", ScalarStyle.Plain, NodeEventMetadata.apply(Tag.nullTag)),
+      Scalar("", ScalarStyle.Plain, NodeEventMetadata.empty),
       DocumentEnd(),
       StreamEnd
     )
@@ -438,7 +438,7 @@ class DocumentStartEndSpec extends BaseYamlSuite {
           Scalar("a"),
           DocumentEnd(explicit = true),
           DocumentStart(explicit = true),
-          Scalar("", ScalarStyle.Plain, NodeEventMetadata.apply(Tag.nullTag)),
+          Scalar("", ScalarStyle.Plain, NodeEventMetadata.empty),
           DocumentEnd(explicit = true),
           StreamEnd
         )

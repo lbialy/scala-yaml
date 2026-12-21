@@ -377,10 +377,9 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
         in.popToken()
         Event(new EventKind.Scalar(s.value, s.scalarStyle, metadata), nextToken.range)
       case _ =>
-        Event(
-          new EventKind.Scalar("", ScalarStyle.Plain, metadata.withTag(Tag.nullTag)),
-          nextToken.range
-        )
+        // An empty node keeps whatever tag/anchor the input gave it; the composer
+        // resolves an untagged empty plain scalar to null.
+        Event(new EventKind.Scalar("", ScalarStyle.Plain, metadata), nextToken.range)
     }
   }
 
