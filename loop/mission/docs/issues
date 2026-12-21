@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""The loop worker's only way to read and write GitHub issues on lbialy/scala-yaml.
+
+Reading filters in code, before any text reaches the model: an issue whose author is not the maintainer
+is refused, and only comments written (and last edited) by the maintainer's account are shown. The
+worker posts through the maintainer's token too, so its own comments start with MARKER; a maintainer
+comment is one without the marker.
+
+Usage:
+  issues next                      the ticket to work on: an in-progress one first, else the lowest-numbered
+                                   loop:ready ticket whose "Blocked by" issues are all closed
+  issues list                      open loop tickets with labels and blockers
+  issues show N                    trusted body and trusted comments of ticket N
+  issues claim N                   loop:ready -> loop:in-progress, with a comment
+  issues comment N FILE            post FILE (or - for stdin) as a worker comment
+  issues block N FILE              add loop:needs-human and post FILE explaining what is needed
+  issues unblock N                 remove loop:needs-human (only after a maintainer comment answered it)
+  issues done N FILE               post FILE as the evidence comment, label loop:done, close
+  issues waiting                   loop:needs-human tickets, and whether the maintainer has answered
+  issues triage TITLE FILE         open a loop:triage issue (never loop:ready) for something found on the way
+"""
+import json
+import re
+import subprocess
+import sys
+
+OWNER, REPO = "lbialy", "scala-yaml"
+SLUG = f"{OWNER}/{REPO}"
+TRUSTED = {"lbialy"}
+MARKER = "🤖 **loop worker**"
+LOOP_LABELS = {"loop:ready", "loop:in-progress", "loop:needs-human", "loop:triage", "loop:done"}
+
+
+def gh(*args, input=None):
+    r = subprocess.run(["gh", *args], input=input, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"gh failed: {r.stderr.strip()}")
+    return r.stdout
+
+
+ISSUE_Q = """
+query($o: String!, $r: String!, $n: Int!) {
+  repository(owner: $o, name: $r) {
+    issue(number: $n) {
+      number title state body
+      author { login } editor { login }
+      labels(first: 20) { nodes { name } }
+      comments(first: 100) { nodes { author { login } editor { login } body createdAt } }
+    }
+  }
+}"""
+
+
+def login(x):
+    return (x or {}).get("login")
+
+
+def fetch(n):
+    out = gh("api", "graphql", "-f", f"query={ISSUE_Q}", "-F", f"o={OWNER}", "-F", f"r={REPO}", "-F", f"n={n}")
+    issue = json.loads(out)["data"]["repository"]["issue"]
+    if issue is None:
+        sys.exit(f"#{n} does not exist")
+    return issue
+
+
+def trusted_issue(n):
+    i = fetch(n)
+    if login(i["author"]) not in TRUSTED or (i["editor"] and login(i["editor"]) not in TRUSTED):
+        sys.exit(f"#{n} was not written (or was edited) by someone other than the maintainer: refusing to read it")
+    i["labels"] = [l["name"] for l in i["labels"]["nodes"]]
+    i["comments"] = [
+        c for c in i["comments"]["nodes"]
+        if login(c["author"]) in TRUSTED and (c["editor"] is None or login(c["editor"]) in TRUSTED)
+    ]
+    return i
+
+
+def blockers(body):
+    m = re.search(r"^## Blocked by\s*$(.*?)(?=^## |\Z)", body, re.M | re.S)
+    return [int(x) for x in re.findall(r"#(\d+)", m.group(1))] if m else []
+
+
+def open_loop_issues():
+    out = gh("api", "--paginate", f"repos/{SLUG}/issues?state=open&per_page=100")
+    issues = [i for i in json.loads(out) if "pull_request" not in i]
+    res = []
+    for i in issues:
+        labels = {l["name"] for l in i["labels"]}
+        if labels & LOOP_LABELS and login(i["user"]) in TRUSTED:
+            res.append((i["number"], i["title"], sorted(labels & LOOP_LABELS), blockers(i["body"] or "")))
+    return sorted(res)
+
+
+def state(n):
+    return json.loads(gh("api", f"repos/{SLUG}/issues/{n}"))["state"]
+
+
+def post(n, text):
+    gh("issue", "comment", str(n), "-R", SLUG, "--body-file", "-", input=f"{MARKER}\n\n{text}")
+
+
+def read_file(path):
+    return sys.stdin.read() if path == "-" else open(path).read()
+
+
+def labels(n, add=(), remove=()):
+    args = ["issue", "edit", str(n), "-R", SLUG]
+    for a in add:
+        args += ["--add-label", a]
+    for r in remove:
+        args += ["--remove-label", r]
+    gh(*args)
+
+
+def main(argv):
+    if not argv:
+        sys.exit(__doc__)
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "list":
+        for n, title, labs, blk in open_loop_issues():
+            b = " ".join(f"#{x}" for x in blk) or "-"
+            print(f"#{n:<4} {','.join(labs):30} blocked by {b:12} {title}")
+    elif cmd == "next":
+        issues = open_loop_issues()
+        for n, title, labs, _ in issues:
+            if "loop:in-progress" in labs:
+                print(f"#{n} (in progress) {title}")
+                return
+        for n, title, labs, blk in issues:
+            if labs == ["loop:ready"] and all(state(b) == "closed" for b in blk):
+                print(f"#{n} {title}")
+                return
+        print("nothing ready")
+    elif cmd == "show":
+        i = trusted_issue(int(rest[0]))
+        print(f"#{i['number']} [{i['state']}] {i['title']}\nlabels: {', '.join(i['labels'])}\n")
+        print(i["body"])
+        for c in i["comments"]:
+            who = "WORKER" if c["body"].startswith(MARKER) else "MAINTAINER"
+            print(f"\n----- {who} comment, {c['createdAt']} -----\n{c['body']}")
+    elif cmd == "claim":
+        n = int(rest[0])
+        trusted_issue(n)
+        labels(n, add=["loop:in-progress"], remove=["loop:ready"])
+        post(n, "Started.")
+    elif cmd == "comment":
+        post(int(rest[0]), read_file(rest[1]))
+    elif cmd == "block":
+        n = int(rest[0])
+        post(n, read_file(rest[1]))
+        labels(n, add=["loop:needs-human"])
+    elif cmd == "unblock":
+        n = int(rest[0])
+        i = trusted_issue(n)
+        last_worker = max((k for k, c in enumerate(i["comments"]) if c["body"].startswith(MARKER)), default=-1)
+        if not any(not c["body"].startswith(MARKER) for c in i["comments"][last_worker + 1:]):
+            sys.exit(f"#{n}: no maintainer comment after the last worker comment; still blocked")
+        labels(n, remove=["loop:needs-human"])
+    elif cmd == "done":
+        n = int(rest[0])
+        post(n, read_file(rest[1]))
+        labels(n, add=["loop:done"], remove=["loop:in-progress", "loop:ready"])
+        gh("issue", "close", str(n), "-R", SLUG)
+    elif cmd == "waiting":
+        for n, title, labs, _ in open_loop_issues():
+            if "loop:needs-human" in labs:
+                i = trusted_issue(n)
+                last_worker = max((k for k, c in enumerate(i["comments"]) if c["body"].startswith(MARKER)), default=-1)
+                answered = any(not c["body"].startswith(MARKER) for c in i["comments"][last_worker + 1:])
+                print(f"#{n} {'ANSWERED' if answered else 'waiting'}  {title}")
+    elif cmd == "triage":
+        title, path = rest[0], rest[1]
+        body = f"{MARKER}\n\n{read_file(path)}"
+        print(gh("issue", "create", "-R", SLUG, "--title", title, "--label", "loop:triage", "--body-file", "-", input=body).strip())
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

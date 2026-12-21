@@ -1,9 +1,8 @@
 import sbt._
 
 object Deps {
-  // Single place to bump Hearth (a pinned snapshot for now; move to the 0.4.7 release when it is out).
-  // The snapshots resolver in build.sbt can be dropped together with the snapshot version.
-  val hearthVersion = "0.4.6-63-gdc5786aa-SNAPSHOT"
+  // Single place to bump Hearth.
+  val hearthVersion = "0.4.7"
   val munitVersion  = "1.3.6"
   val pprintVersion = "0.9.6"
 

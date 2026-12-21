@@ -59,7 +59,6 @@ lazy val core = crossProject(JSPlatform, JVMPlatform, NativePlatform)
           "-Ytasty-reader"
         )
     },
-    resolvers += "Sonatype Central Snapshots" at "https://central.sonatype.com/repository/maven-snapshots/",
     // `%%%`: the Scala.js / Scala Native artifacts on those platforms (with `%%` the tests are not even discovered there)
     libraryDependencies ++= List(
       "com.kubuszok"  %%% "hearth"       % Deps.hearthVersion,
@@ -92,10 +91,14 @@ lazy val core = crossProject(JSPlatform, JVMPlatform, NativePlatform)
       ProblemFilters.exclude[MissingClassProblem]("org.virtuslab.yaml.DecoderMacros$"),
       ProblemFilters.exclude[MissingClassProblem]("org.virtuslab.yaml.EncoderMacros"),
       ProblemFilters.exclude[MissingTypesProblem]("org.virtuslab.yaml.YamlEncoder$"),
-      ProblemFilters.exclude[MissingTypesProblem]("org.virtuslab.yaml.YamlEncoderCrossCompanionCompat"),
+      ProblemFilters
+        .exclude[MissingTypesProblem]("org.virtuslab.yaml.YamlEncoderCrossCompanionCompat"),
       // Already missing on `main` before the derivation work (the presenter escapes non-printable characters now).
-      ProblemFilters.exclude[DirectMissingMethodProblem]("org.virtuslab.yaml.YamlEncoder.isCharNonPrintable"),
-      ProblemFilters.exclude[DirectMissingMethodProblem]("org.virtuslab.yaml.YamlEncoder.escapeSpecialCharacters"),
+      ProblemFilters
+        .exclude[DirectMissingMethodProblem]("org.virtuslab.yaml.YamlEncoder.isCharNonPrintable"),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "org.virtuslab.yaml.YamlEncoder.escapeSpecialCharacters"
+      ),
       // Already different on `main`: the event model of the parser, which is being rewritten separately.
       ProblemFilters.exclude[Problem]("org.virtuslab.yaml.internal.load.*")
     )
