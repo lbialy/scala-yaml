@@ -6,10 +6,8 @@ Remaining work on the fork. Background on the parser is in [PARSER.md](PARSER.md
 
 - [x] Reviewed, enums written as names by default, merged (`c1703db5`). Parsing perf vs the pre-merge `main`: events
   unchanged, `fromStringToNode` 3-4% slower and up to +1.4% B/op on two files, within the gate's thresholds.
-- [ ] Bump Hearth to 0.4.7 when released: one line, `hearthVersion` in `project/Deps.scala`, and drop the
-  Sonatype snapshots resolver from `build.sbt`. First check that 0.4.7 has the snapshot-only APIs listed in the
-  report (`Enum.Cases`, `Method#visibilityString`, `Annotations.parse`, `Type#isProperType`,
-  `SummoningResult#candidateMacroFailure`, `Data#asFiniteDuration`, `Expr.summonImplicitWith`).
+- [x] Bumped Hearth to the 0.4.7 release and dropped the snapshots resolver. Every snapshot-only API the port
+  uses is in the release (all platforms compile; tests and MiMa pass).
 - [ ] Ask Hearth whether `Expr.summonImplicitIgnoring` can work on Scala 3.3. The port works around it in
   `internal/derivation/commons/UserInstances.scala` (`summonExprIgnoringCompat`).
 - [ ] API cleanups before the first release (not decided): overlapping entry points (`derived`/`derive`,
