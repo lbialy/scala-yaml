@@ -1,0 +1,1 @@
+Read ~/CLAUDE.md and ~/docs/BRIEF.md, then ~/work/scala-yaml/PARSER.md in full. Install ~/bin/issues, do the session-start steps of the brief (toolchain, the loop branch, two calibration gate runs), record them in ~/STATUS.md, and start the loop with `issues next`. Keep going ticket after ticket without waiting for confirmation; stop only as the brief says.
