@@ -60,6 +60,8 @@ private[reader] final class TokenizerContext(reader: Reader) {
   private[this] var keyRequired            = new Array[Boolean](8)
   private[this] var keyTokenNumber         = new Array[Int](8)
   private[this] var keyStart: Array[Range] = new Array[Range](8)
+  // the level belongs to a flow sequence, where an implicit key is on one line (YAML 1.2.2, 7.4.1)
+  private[this] var keyInSequence = new Array[Boolean](8)
 
   /** A simple key must not be longer than this many characters (YAML 1.2.2, 7.4.2). */
   private final val MaxSimpleKeyLength = 1024
@@ -92,10 +94,15 @@ private[reader] final class TokenizerContext(reader: Reader) {
 
   /**
     * A block-level candidate on an earlier line than the cursor, or more than 1024 characters
-    * before it, can no longer become a key. Inside flow collections a key may span lines
-    * (YAML 1.2.2, 7.4.2), so those candidates stay until a `:`, `,` or the closing bracket.
+    * before it, can no longer become a key. Inside a flow mapping a key may span lines
+    * (YAML 1.2.2, 7.4.2), so those candidates stay until a `:`, `,` or the closing bracket; inside
+    * a flow sequence an implicit key is on one line.
     */
-  def dropStaleSimpleKeys(): Unit =
+  def dropStaleSimpleKeys(): Unit = {
+    val l = keyLevel
+    if (l > 0 && keyInSequence(l) && keyPossible(l) && keyStart(l).start.line < reader.line) {
+      keyPossible(l) = false
+    }
     if (keyPossible(0)) {
       val start = keyStart(0).start
       if (start.line < reader.line || start.offset + MaxSimpleKeyLength < reader.offset) {
@@ -105,6 +112,7 @@ private[reader] final class TokenizerContext(reader: Reader) {
         keyPossible(0) = false
       }
     }
+  }
 
   /** Drops every candidate, at the end of the stream and at document boundaries. */
   def clearSimpleKeys(): Unit = {
@@ -151,6 +159,7 @@ private[reader] final class TokenizerContext(reader: Reader) {
       keyRequired = java.util.Arrays.copyOf(keyRequired, n)
       keyTokenNumber = java.util.Arrays.copyOf(keyTokenNumber, n)
       keyStart = java.util.Arrays.copyOf(keyStart, n)
+      keyInSequence = java.util.Arrays.copyOf(keyInSequence, n)
     }
     keyPossible(keyLevel) = false
   }
@@ -170,6 +179,7 @@ private[reader] final class TokenizerContext(reader: Reader) {
   def enterFlowSequence: Unit = {
     flowSequenceLevel += 1
     pushKeyLevel()
+    keyInSequence(keyLevel) = true
   }
   def leaveFlowSequence: Unit = {
     flowSequenceLevel -= 1
@@ -179,6 +189,7 @@ private[reader] final class TokenizerContext(reader: Reader) {
   def enterFlowMapping: Unit = {
     flowMappingLevel += 1
     pushKeyLevel()
+    keyInSequence(keyLevel) = false
   }
   def leaveFlowMapping: Unit = {
     flowMappingLevel -= 1

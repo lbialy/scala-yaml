@@ -131,8 +131,8 @@ class CharactersAndReaderSpec extends BaseYamlSuite {
   }
 
   test("errors after a lone CR report the right line") {
-    val Left(err) = parseYaml("a: 1\rb: [\rc: 2\r]]"): @unchecked
-    assert(err.msg.contains("\n]]\n"), err.msg)
+    val Left(err) = parseYaml("a: 1\rb: [\r c: 2\r ]]"): @unchecked
+    assert(err.msg.contains("\n ]]\n"), err.msg)
     assertEquals(StringReader.splitLines("a\rb\r\nc\nd"), Vector("a", "b\r", "c", "d"))
   }
 

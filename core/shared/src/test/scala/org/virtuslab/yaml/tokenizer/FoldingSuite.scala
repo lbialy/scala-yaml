@@ -59,8 +59,9 @@ class FoldingSuite extends BaseYamlSuite {
   }
 
   test("plain: a comment line ends the scalar") {
-    // the scalar is `a`: `b` is not folded into it (extra content is rejected by #7, bug 13)
-    assertEquals(value("a\n# c\nb"), "a")
+    // the scalar is `a`: `b` is not folded into it, and as extra content it is an error
+    assertEquals(value("a\n# c\n"), "a")
+    assert(parseYaml("a\n# c\nb").isLeft)
     assertEquals(mapValue("k: a\n  b\n# c\n"), "a b")
   }
 

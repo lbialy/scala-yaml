@@ -397,6 +397,12 @@ private final class StringTokenizer(str: String) extends Tokenizer {
           documentStartLine = in.line
           in.skipN(if (in.peek(3) == EOF) 3 else 4)
           queue.appendAll(ctx.parseDocumentStart(in.column))
+        } else if (
+          c == '-' && ctx.isInFlowCollection &&
+          (in.isNextBlankOrEnd || Chars.isFlowIndicator(in.peek(1)))
+        ) {
+          // `-` starts a plain scalar only when a plain character follows (YAML 1.2.2, 7.3.3)
+          throw ScannerError.from(in.range, "A '-' in a flow collection must be part of a scalar")
         } else if (c == '-' && in.isNextBlankOrEnd) {
           // when last indent is lesser than current one, it means that this is start of the sequence
           if (ctx.isInBlockCollection && ctx.indent < in.column) {
@@ -599,7 +605,8 @@ private final class StringTokenizer(str: String) extends Tokenizer {
   }
 
   def skipUntilNextToken(): Unit = {
-    var c = 0
+    var c           = 0
+    var passedBreak = false
     while ({
       c = in.peek()
       if (c == '#') {
@@ -610,8 +617,18 @@ private final class StringTokenizer(str: String) extends Tokenizer {
       Chars.isWhite(c) || Chars.isBreak(c)
     }) {
       if (c == '\t') checkTabIndent(allowComment = true)
-      else if (Chars.isBreak(c)) ctx.allowKeys()
+      else if (Chars.isBreak(c)) {
+        ctx.allowKeys()
+        passedBreak = true
+      }
       in.skipCharacter()
+    }
+    // the lines of a flow collection are indented more than the block node that holds it
+    if (passedBreak && ctx.isInFlowCollection && !in.isEnd && in.column <= ctx.indent) {
+      throw ScannerError.from(
+        in.range,
+        "Flow collection lines must be indented more than the enclosing block"
+      )
     }
   }
 

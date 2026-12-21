@@ -103,6 +103,9 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
   // Primary ('!') and secondary ('!!') tags, if not overwritten by tag directive, have some predefined defaults
   private val defaultDirectives = Map("!" -> "!", "!!" -> "tag:yaml.org,2002:")
   private val directives        = defaultDirectives.to(mutable.Map)
+  // A document without `---` can only be the first one, or follow a document ended by `...`
+  private var documents         = 0
+  private var lastEndedExplicit = false
 
   def getEvents(): Either[YamlError, List[Event]] =
     try {
@@ -128,12 +131,18 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
     directives.addAll(defaultDirectives)
   }
 
+  // Nothing may follow the last document: `[a] ]` is not a document and a stray token.
+  private def parseStreamEnd(token: Token) =
+    if (token.kind eq TokenKind.StreamEnd) Event(EventKind.StreamEnd, token.range)
+    else throw ParseError.from(TokenKind.StreamEnd, token)
+
   private def parseStreamStart(token: Token) = {
     productions.prepend(ParseStreamEnd).prepend(ParseDocumentStartOpt)
     Event(EventKind.StreamStart, token.range)
   }
 
   private def parseDocumentStart(token: Token) = {
+    documents += 1
     productions.prepend(ParseDocumentEnd).prepend(ParseNode)
     Event(
       new EventKind.DocumentStart(explicit = {
@@ -160,6 +169,8 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
       case _: TokenKind.MappingStart.type | _: TokenKind.Scalar | _: TokenKind.SequenceStart.type |
           _: TokenKind.FlowMappingStart.type | _: TokenKind.FlowSequenceStart.type |
           _: TokenKind.Anchor | _: TokenKind.Tag =>
+        if (documents > 0 && !lastEndedExplicit)
+          throw ParseError.from(TokenKind.DocumentStart, token)
         productions.prepend(ParseDocumentStartOpt).prepend(ParseDocumentStart)
       case _ =>
     }
@@ -168,6 +179,7 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
 
   private def parseDocumentEnd(token: Token) = {
     clearDirectives()
+    lastEndedExplicit = token.kind eq TokenKind.DocumentEnd
     Event(
       EventKind.DocumentEnd(explicit = {
         (token.kind eq TokenKind.DocumentEnd) && {
@@ -421,7 +433,7 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
     val token = in.peekTokenUnsafe()
     val p     = productions.removeHead()
     if (p eq ParseStreamStart) parseStreamStart(token)
-    else if (p eq ParseStreamEnd) Event(EventKind.StreamEnd, token.range)
+    else if (p eq ParseStreamEnd) parseStreamEnd(token)
     else if (p eq ParseDocumentStart) parseDocumentStart(token)
     else if (p eq ParseDocumentEnd) parseDocumentEnd(token)
     else if (p eq ParseDocumentStartOpt) parseDocumentStartOpt(token)
