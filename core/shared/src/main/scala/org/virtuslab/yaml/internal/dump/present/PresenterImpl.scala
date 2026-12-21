@@ -3,6 +3,7 @@ package org.virtuslab.yaml.internal.dump.present
 import scala.annotation.{switch, tailrec}
 import scala.collection.mutable
 import org.virtuslab.yaml.Tag
+import org.virtuslab.yaml.internal.load.parse.Anchor
 import org.virtuslab.yaml.internal.load.parse.EventKind
 import org.virtuslab.yaml.internal.load.parse.EventKind._
 import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
@@ -28,19 +29,26 @@ object PresenterImpl extends Presenter {
             sb.append(newline)
             tail
           // Empty collections have no block form, so write them in flow style
-          case _: MappingStart if tail.headOption.contains(MappingEnd) =>
-            serializeEmptyCollection("{}")
-            tail.tail
-          case _: SequenceStart if tail.headOption.contains(SequenceEnd) =>
-            serializeEmptyCollection("[]")
-            tail.tail
-          case _: MappingStart =>
+          case a: Alias =>
             insertSequencePadding()
-            pushAndIncreaseIndent(new MappingStart())
+            if (sb.length() > 0) sb.append(' ')
+            afterSequence = false
+            sb.append('*').append(a.id.anchor)
+            sb.append(newline)
+            tail
+          case m: MappingStart if tail.headOption.contains(MappingEnd) =>
+            serializeEmptyCollection("{}", m.metadata.anchor)
+            tail.tail
+          case s: SequenceStart if tail.headOption.contains(SequenceEnd) =>
+            serializeEmptyCollection("[]", s.metadata.anchor)
+            tail.tail
+          case m: MappingStart =>
+            insertSequencePadding()
+            pushAndIncreaseIndent(new MappingStart(), m.metadata.anchor)
             serializeMapping(tail)
-          case _: SequenceStart =>
+          case s: SequenceStart =>
             insertSequencePadding()
-            pushAndIncreaseIndent(new SequenceStart())
+            pushAndIncreaseIndent(new SequenceStart(), s.metadata.anchor)
             serializeSequence(tail)
           case _ => serializeNode(tail)
         }
@@ -128,24 +136,34 @@ object PresenterImpl extends Presenter {
       case _ => ()
     }
 
-    def serializeEmptyCollection(flow: String): Unit = {
+    def serializeEmptyCollection(flow: String, anchor: Option[Anchor]): Unit = {
       insertSequencePadding()
       if (sb.length() > 0) sb.append(' ')
       afterSequence = false
+      if (anchor.isDefined) sb.append('&').append(anchor.get.anchor).append(' ')
       sb.append(flow)
       sb.append(newline)
     }
 
-    def pushAndIncreaseIndent(event: EventKind) = {
-      if (toplevelNode) toplevelNode = false
-      else {
+    // The anchor of a block collection goes on the line of its parent (`key: &a`, `- &a`), the
+    // entries on the following lines.
+    def pushAndIncreaseIndent(event: EventKind, anchor: Option[Anchor]) = {
+      if (toplevelNode) {
+        toplevelNode = false
+        if (anchor.isDefined) sb.append('&').append(anchor.get.anchor).append(newline)
+      } else {
         indent += 2
-        if (!afterSequence) sb.append(newline)
+        if (anchor.isDefined) {
+          sb.append(" &").append(anchor.get.anchor).append(newline)
+          afterSequence = false
+        } else if (!afterSequence) sb.append(newline)
       }
       stack.prepend(event)
     }
 
     def serializeScalar(s: Scalar) = {
+      if (s.metadata.anchor.isDefined)
+        sb.append('&').append(s.metadata.anchor.get.anchor).append(' ')
       val value = s.value
       val style = s.style
       val tag   = s.metadata.tag

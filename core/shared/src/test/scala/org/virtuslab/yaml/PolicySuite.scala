@@ -123,8 +123,9 @@ class PolicySuite extends munit.FunSuite {
     // 40 levels, each referring to the previous twice: 2^40 paths through the tree, 40 nodes
     val dag =
       ("l0: &l0 [x, x]" +: (1 to 40).map(i => s"l$i: &l$i [*l${i - 1}, *l${i - 1}]")).mkString("\n")
-    assert(parseYaml(dag).isRight)
-    assert(parseYaml(dag)(keepLast).isRight)
+    val manyAliases = ParseSettings.default.withMaxAliasesForCollections(100)
+    assert(parseYaml(dag)(manyAliases).isRight)
+    assert(parseYaml(dag)(manyAliases.withDuplicateKeys(DuplicateKeys.KeepLast)).isRight)
     val ms = (System.nanoTime() - t0) / 1000000
     assert(ms < 20000, s"took $ms ms")
   }

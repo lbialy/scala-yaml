@@ -24,11 +24,13 @@ package org.virtuslab.yaml
  * | `maxNestingDepth`   | 50 (as snakeyaml)      | any limit from 0 up                |
  * | `duplicateKeys`     | [[DuplicateKeys.Error]]  | [[DuplicateKeys.KeepLast]]         |
  * | `multipleDocuments` | [[MultipleDocuments.Error]] | `KeepFirst`, `KeepLast`        |
+ * | `maxAliasesForCollections` | 50 (as snakeyaml) | any limit from 0 up             |
  */
 final class ParseSettings private (
     val maxNestingDepth: Int,
     val duplicateKeys: DuplicateKeys,
-    val multipleDocuments: MultipleDocuments
+    val multipleDocuments: MultipleDocuments,
+    val maxAliasesForCollections: Int
 ) {
 
   /**
@@ -59,28 +61,44 @@ final class ParseSettings private (
   def withMultipleDocuments(policy: MultipleDocuments): ParseSettings =
     copy(multipleDocuments = policy)
 
+  /**
+   * The most aliases that refer to a sequence or a mapping (`*name` where `&name` is on a
+   * collection) in one document; a document with more fails. An alias refers to the anchored node
+   * itself, so a few of them can describe a structure that is exponentially large when it is
+   * walked or written without aliases (a "billion laughs" document). Aliases to scalars are not
+   * counted. The default is 50.
+   */
+  def withMaxAliasesForCollections(max: Int): ParseSettings = {
+    require(max >= 0, s"The maximum number of aliases cannot be negative: $max")
+    copy(maxAliasesForCollections = max)
+  }
+
   private def copy(
       maxNestingDepth: Int = maxNestingDepth,
       duplicateKeys: DuplicateKeys = duplicateKeys,
-      multipleDocuments: MultipleDocuments = multipleDocuments
+      multipleDocuments: MultipleDocuments = multipleDocuments,
+      maxAliasesForCollections: Int = maxAliasesForCollections
   ): ParseSettings =
-    new ParseSettings(maxNestingDepth, duplicateKeys, multipleDocuments)
+    new ParseSettings(maxNestingDepth, duplicateKeys, multipleDocuments, maxAliasesForCollections)
 
   override def equals(other: Any): Boolean = other match {
     case that: ParseSettings =>
       maxNestingDepth == that.maxNestingDepth && duplicateKeys == that.duplicateKeys &&
-      multipleDocuments == that.multipleDocuments
+      multipleDocuments == that.multipleDocuments &&
+      maxAliasesForCollections == that.maxAliasesForCollections
     case _ => false
   }
 
   override def hashCode: Int = java.util.Objects.hash(
     Int.box(maxNestingDepth),
     duplicateKeys,
-    multipleDocuments
+    multipleDocuments,
+    Int.box(maxAliasesForCollections)
   )
 
   override def toString: String =
-    s"ParseSettings(maxNestingDepth = $maxNestingDepth, duplicateKeys = $duplicateKeys, multipleDocuments = $multipleDocuments)"
+    s"ParseSettings(maxNestingDepth = $maxNestingDepth, duplicateKeys = $duplicateKeys, " +
+      s"multipleDocuments = $multipleDocuments, maxAliasesForCollections = $maxAliasesForCollections)"
 }
 
 /** What to do with a mapping that has the same key twice; see [[ParseSettings.withDuplicateKeys]]. */
@@ -118,6 +136,7 @@ object ParseSettings {
     new ParseSettings(
       maxNestingDepth = 50,
       duplicateKeys = DuplicateKeys.Error,
-      multipleDocuments = MultipleDocuments.Error
+      multipleDocuments = MultipleDocuments.Error,
+      maxAliasesForCollections = 50
     )
 }

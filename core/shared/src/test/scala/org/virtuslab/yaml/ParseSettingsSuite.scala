@@ -96,7 +96,8 @@ class ParseSettingsSuite extends munit.FunSuite {
     )
     assertEquals(
       ParseSettings.default.toString,
-      "ParseSettings(maxNestingDepth = 50, duplicateKeys = Error, multipleDocuments = Error)"
+      "ParseSettings(maxNestingDepth = 50, duplicateKeys = Error, multipleDocuments = Error, " +
+        "maxAliasesForCollections = 50)"
     )
   }
 }

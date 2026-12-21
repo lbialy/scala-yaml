@@ -42,6 +42,7 @@ object ComposerImpl extends Composer {
   private class Context(
       var events: List[Event],
       val maxDepth: Int,
+      val maxAliases: Int,
       private[this] var aliases: java.util.HashMap[Anchor, Node] = null
   ) {
     def getAliases: java.util.HashMap[Anchor, Node] = {
@@ -53,7 +54,12 @@ object ComposerImpl extends Composer {
   override def fromEvents(events: List[Event], settings: ParseSettings): Either[YamlError, Node] =
     if (events eq Nil) new Left(new ComposerError("No events available"))
     else {
-      try new Right(composeNode(new Context(events, settings.maxNestingDepth)))
+      try
+        new Right(
+          composeNode(
+            new Context(events, settings.maxNestingDepth, settings.maxAliasesForCollections)
+          )
+        )
       catch {
         case err: ComposerError => new Left(err)
         case NonFatal(e)        => new Left(unexpected(e))
@@ -64,7 +70,7 @@ object ComposerImpl extends Composer {
       events: List[Event],
       settings: ParseSettings
   ): Either[YamlError, List[Node]] = {
-    val ctx = new Context(events, settings.maxNestingDepth)
+    val ctx = new Context(events, settings.maxNestingDepth, settings.maxAliasesForCollections)
 
     @tailrec
     def go(out: mutable.ListBuffer[Node]): List[Node] =
@@ -153,9 +159,10 @@ object ComposerImpl extends Composer {
    * the depth of the document does not matter to the JVM; the nesting limit still applies.
    */
   private def composeNode(ctx: Context): Node = {
-    val stack         = new java.util.ArrayDeque[Frame]
-    var done          = null: Node
-    var explicitStart = false
+    val stack                = new java.util.ArrayDeque[Frame]
+    var done                 = null: Node
+    var explicitStart        = false
+    var aliasesToCollections = 0 // per document: composeNode reads one
     // the root node says whether `---` and `...` were written
     def rootMarks(p: Presentation, parent: Frame): Presentation =
       if (parent ne null) p
@@ -222,6 +229,16 @@ object ComposerImpl extends Composer {
             case a: EventKind.Alias =>
               node = ctx.getAliases.get(a.id)
               if (node eq null) throw new ComposerError(s"There is no anchor for ${a.id} alias")
+              // an alias to a collection can stand for a lot of nodes: bound how many there are
+              if (!node.isInstanceOf[Node.ScalarNode]) {
+                aliasesToCollections += 1
+                if (aliasesToCollections > ctx.maxAliases) {
+                  throw new ComposerError(
+                    s"The document has more than ${ctx.maxAliases} aliases to collections " +
+                      "(alias limit, see ParseSettings.withMaxAliasesForCollections)"
+                  )
+                }
+              }
             case _: EventKind.StreamStart.type =>
             case ds: EventKind.DocumentStart   => explicitStart = ds.explicit
             case _: EventKind.SequenceEnd.type if top.isInstanceOf[SeqFrame] =>
