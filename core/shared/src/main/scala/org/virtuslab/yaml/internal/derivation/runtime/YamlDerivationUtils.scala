@@ -3,6 +3,7 @@
 // Modified for scala-yaml: package names, Scala 3.3 / released-API adjustments.
 package org.virtuslab.yaml.internal.derivation.runtime
 
+import scala.collection.immutable.VectorMap
 import org.virtuslab.yaml.{ConstructError, LoadSettings, Node, Tag, YamlDecoder, YamlError}
 import org.virtuslab.yaml.Node.{MappingNode, ScalarNode, SequenceNode}
 
@@ -14,20 +15,20 @@ object YamlDerivationUtils {
   // with the private case class constructor.
 
   def nodeFromFields(fields: List[(String, Node)]): Node =
-    MappingNode(fields.map { case (k, v) => (ScalarNode(k): Node, v) }.toMap)
+    MappingNode(VectorMap.from(fields.map { case (k, v) => (ScalarNode(k): Node, v) }))
 
   def wrapWithTypeName(typeName: String, inner: Node): Node =
-    MappingNode(Map((ScalarNode(typeName): Node) -> inner))
+    MappingNode(VectorMap((ScalarNode(typeName): Node) -> inner))
 
   def addDiscriminator(discriminatorField: String, typeName: String, inner: Node): Node =
     inner match {
       case MappingNode(mappings, _) =>
         val discEntry: (Node, Node) =
           (ScalarNode(discriminatorField): Node) -> (ScalarNode(typeName): Node)
-        MappingNode(Map(discEntry) ++ mappings)
+        MappingNode(VectorMap(discEntry) ++ mappings)
       case other =>
         MappingNode(
-          Map(
+          VectorMap(
             (ScalarNode(discriminatorField): Node) -> (ScalarNode(typeName): Node),
             (ScalarNode("value"): Node)            -> other
           )
@@ -91,16 +92,16 @@ object YamlDerivationUtils {
   }
 
   def encodeMappedPairs[P](pairs: Iterable[P], toPair: P => (String, Node)): Node = {
-    val mappings = pairs.map { p =>
+    val mappings = VectorMap.from(pairs.iterator.map { p =>
       val (k, v) = toPair(p)
       (ScalarNode(k): Node) -> v
-    }.toMap
+    })
     MappingNode(mappings)
   }
 
   /** A map's node: each entry's key and value nodes as `toPair` gives them (scala-yaml's `YamlEncoder.forMap`). */
   def encodeMapEntries[P](pairs: Iterable[P], toPair: P => (Node, Node)): Node =
-    MappingNode(pairs.map(toPair).toMap)
+    MappingNode(VectorMap.from(pairs.iterator.map(toPair)))
 
   /** A `String` map key, as scala-yaml's `YamlEncoder.forString` writes it (non-printable characters escaped). */
   // scala-yaml's presenter escapes non-printable characters itself, so keys are written like `YamlEncoder[String]` does

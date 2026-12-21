@@ -1,5 +1,7 @@
 package org.virtuslab.yaml
 
+import scala.collection.immutable.VectorMap
+
 /**
  * A type class that provides a conversion from a given type [[T]] into [[Node]]
  */
@@ -54,5 +56,8 @@ object YamlEncoder extends YamlEncoderCrossCompanionCompat {
       keyCodec: YamlEncoder[K],
       valueCodec: YamlEncoder[V]
   ): YamlEncoder[Map[K, V]] =
-    nodes => Node.MappingNode(nodes.map(kv => (keyCodec.asNode(kv._1), valueCodec.asNode(kv._2))))
+    nodes =>
+      Node.MappingNode(
+        VectorMap.from(nodes.iterator.map(kv => (keyCodec.asNode(kv._1), valueCodec.asNode(kv._2))))
+      )
 }

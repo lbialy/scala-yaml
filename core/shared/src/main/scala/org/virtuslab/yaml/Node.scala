@@ -1,5 +1,7 @@
 package org.virtuslab.yaml
 
+import scala.collection.immutable.VectorMap
+
 import org.virtuslab.yaml.Range
 import org.virtuslab.yaml.Tag
 import org.virtuslab.yaml.syntax.NodeSelector
@@ -53,13 +55,14 @@ object Node {
   ) extends Node
   object MappingNode {
     def apply(mappings: Map[Node, Node]): MappingNode = MappingNode(mappings, Tag.map, None)
-    def apply(mappings: (Node, Node)*): MappingNode   = MappingNode(mappings.toMap, Tag.map, None)
+    def apply(mappings: (Node, Node)*): MappingNode =
+      MappingNode(VectorMap.from(mappings), Tag.map, None)
     def apply(
         first: (YamlPrimitive, YamlPrimitive),
         rest: (YamlPrimitive, YamlPrimitive)*
     ): MappingNode = {
       val primitives = (first :: rest.toList)
-      val mappings   = primitives.map { case (k, v) => (k.node -> v.node) }.toMap
+      val mappings   = VectorMap.from(primitives.map { case (k, v) => (k.node -> v.node) })
       new MappingNode(mappings, Tag.map, None)
     }
     def unapply(node: MappingNode): Option[(Map[Node, Node], Tag)] = Some((node.mappings, node.tag))

@@ -1,8 +1,8 @@
 package org.virtuslab.yaml.internal.load.compose
 
 import scala.annotation.tailrec
-import scala.collection.{AbstractMapView, mutable}
-import scala.collection.immutable.ListMap
+import scala.collection.mutable
+import scala.collection.immutable.VectorMap
 import org.virtuslab.yaml.ComposerError
 import org.virtuslab.yaml.ParseSettings
 import org.virtuslab.yaml.Node
@@ -98,9 +98,11 @@ object ComposerImpl extends Composer {
     var firstChildPos: Option[Range]       = None
   }
   private final class MapFrame(anchor: Option[Anchor]) extends Frame(anchor) {
-    val mappings: mutable.ListBuffer[(Node, Node)] = new mutable.ListBuffer[(Node, Node)]
-    var key: Node                                  = null // waiting for its value
-    var firstChildPos: Option[Range]               = None
+    // keeps the order of the keys; looking a key up is effectively constant time
+    val mappings: mutable.Builder[(Node, Node), VectorMap[Node, Node]] =
+      VectorMap.newBuilder[Node, Node]
+    var key: Node                    = null // waiting for its value
+    var firstChildPos: Option[Range] = None
   }
 
   /**
@@ -145,19 +147,8 @@ object ComposerImpl extends Composer {
               if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
             case _: EventKind.MappingEnd.type
                 if top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null) =>
-              val f        = stack.pop().asInstanceOf[MapFrame]
-              val mappings = f.mappings
-              node = new Node.MappingNode(
-                ListMap
-                  .newBuilder[Node, Node]
-                  .addAll(new AbstractMapView[Node, Node] {
-                    override def iterator: Iterator[(Node, Node)] = mappings.iterator
-                    override def get(key: Node): Option[Node]     = None // only iterator is used
-                  })
-                  .result(),
-                Tag.map,
-                f.firstChildPos
-              )
+              val f = stack.pop().asInstanceOf[MapFrame]
+              node = new Node.MappingNode(f.mappings.result(), Tag.map, f.firstChildPos)
               if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
             case event => throw new ComposerError(s"Expected YAML node, but found: $event")
           }
