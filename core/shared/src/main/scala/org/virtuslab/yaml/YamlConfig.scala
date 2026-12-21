@@ -12,7 +12,9 @@ package org.virtuslab.yaml
   * @param discriminator
   *   write the subtype's name in this field of its mapping (instead of scala-yaml's untagged encoding)
   * @param enumAsStrings
-  *   write the cases of an enum (a sealed family of case objects) as their names
+  *   write the cases of an enum (a Scala 3 `enum` without parameters, a sealed family of case objects, a Java enum, a
+  *   `scala.Enumeration`) as their names, and decode them from their names (default: on; [[withoutEnumAsStrings]]
+  *   restores the old untagged encoding, which writes every case as `{}` and cannot tell the cases apart)
   * @param useDefaults
   *   use constructor defaults for absent fields (default: on, as scala-yaml; [[withoutUseDefaults]] turns it off)
   * @param wrappedSubtypes
@@ -26,7 +28,7 @@ final case class YamlConfig(
     transformMemberNames: String => String = identity,
     transformConstructorNames: String => String = identity,
     discriminator: Option[String] = None,
-    enumAsStrings: Boolean = false,
+    enumAsStrings: Boolean = true,
     useDefaults: Boolean = true,
     wrappedSubtypes: Boolean = false
 ) {
@@ -45,6 +47,9 @@ final case class YamlConfig(
     copy(transformConstructorNames = YamlConfig.kebabCase)
   def withDiscriminator(field: String): YamlConfig = copy(discriminator = Some(field))
   def withEnumAsStrings: YamlConfig                = copy(enumAsStrings = true)
+
+  /** Write enum cases like other sum subtypes (untagged: every case object becomes `{}`). */
+  def withoutEnumAsStrings: YamlConfig = copy(enumAsStrings = false)
 
   /** Use constructor defaults for absent fields (the default, as scala-yaml). */
   def withUseDefaults: YamlConfig = copy(useDefaults = true)

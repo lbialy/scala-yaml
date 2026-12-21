@@ -37,7 +37,14 @@ final class ScalaYamlDefaultsSpec extends MacroSuite {
       YamlEncoder.encode[Shape](Circle(5.0)) ==> mappingOf("radius" -> double(5.0))
     }
 
-    test("case objects are written as empty mappings") {
+    test("enums (sealed families of case objects) are written as their names by default") {
+      YamlEncoder.encode[CardinalDirection](North) ==> ScalarNode("North")
+      YamlDecoder.decode[CardinalDirection](ScalarNode("South")) ==> Right(South: CardinalDirection)
+      assert(YamlDecoder.decode[CardinalDirection](ScalarNode("Up")).isLeft)
+    }
+
+    test("withoutEnumAsStrings: case objects are written as empty mappings (scala-yaml 0.3.x)") {
+      implicit val config: YamlConfig = YamlConfig.default.withoutEnumAsStrings
       YamlEncoder.encode[CardinalDirection](North) ==> mappingOf()
     }
 
@@ -49,7 +56,10 @@ final class ScalaYamlDefaultsSpec extends MacroSuite {
         Right(Rectangle(1.0, 2.0): Shape)
     }
 
-    test("case objects decode from any mapping with scalar keys, as scala-yaml's empty products") {
+    test(
+      "withoutEnumAsStrings: case objects decode from any mapping with scalar keys, as scala-yaml's empty products"
+    ) {
+      implicit val config: YamlConfig = YamlConfig.default.withoutEnumAsStrings
       // The first subtype tried wins: in declaration order on Scala 3 (as scala-yaml), by name on Scala 2 (the same
       // in every build: Scala 2 class files do not record the declaration order).
       val isScala3                 = ScalaVersionSpecific.isScala3

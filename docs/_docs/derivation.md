@@ -6,8 +6,11 @@ Scala 2.13.
 
 ## Scala 3
 
-Nothing changes: `derives YamlCodec`, `YamlEncoder.derived[T]`, `YamlDecoder.derived[T]`, `deriveYamlCodec[T]` and
-friends work as before.
+`derives YamlCodec`, `YamlEncoder.derived[T]`, `YamlDecoder.derived[T]`, `deriveYamlCodec[T]` and friends work as
+before, with one change: **enums are written as their names**. A Scala 3 `enum` without parameters, a sealed family of
+case objects, a Java enum or a `scala.Enumeration` value is written as `North` and read back from `North`. Before, every
+case was written as `{}` and read back as the first case, so the value was lost. `YamlConfig.default.withoutEnumAsStrings`
+restores the old encoding.
 
 ## Scala 2.13
 
@@ -33,7 +36,8 @@ val person = "name: John\nage: 30\naddress:\n  city: Ełk\n  zipcode: 19-300".as
 `YamlEncoder.derived` and `YamlDecoder.derived` derive just one direction. The semantics are those of Scala 3:
 
 - fields are keyed by their Scala names; absent fields take the constructor default; `Option` fields may be absent;
-- sealed traits are written untagged (the subtype as it is) and read by trying the subtypes one after another, the first
+- enums (see above) are written as their names;
+- other sealed traits are written untagged (the subtype as it is) and read by trying the subtypes one after another, the first
   that decodes wins. On Scala 3 they are tried in declaration order. On Scala 2.13 the declaration order of a sealed
   type compiled elsewhere is not known to macros, so the subtypes are tried **in the alphabetical order of their
   names**; use a discriminator (below) when subtypes overlap.
@@ -74,7 +78,8 @@ object Config {
 - `withTransformMemberNames`, `withSnakeCaseMemberNames`, `withKebabCaseMemberNames`, `withPascalCaseMemberNames`,
   `withScreamingSnakeCaseMemberNames`: field names;
 - `withTransformConstructorNames`, `withSnakeCaseConstructorNames`, `withKebabCaseConstructorNames`: subtype names;
-- `withDiscriminator(field)`, `withWrappedSubtypes` (`{ Circle: { radius: 1.0 } }`), `withEnumAsStrings`;
+- `withDiscriminator(field)`, `withWrappedSubtypes` (`{ Circle: { radius: 1.0 } }`), `withoutEnumAsStrings` (enum cases
+  written as `{}`, as in 0.3.x);
 - `withoutUseDefaults`: absent fields fail even when they have a default;
 - `withAccumulatingErrors` / `withFailFastErrors`: decoding reports every failing field, or the first one;
 - `@fieldName("name")` renames a field, `@transientField` leaves a field out (it needs a default to be decoded).
