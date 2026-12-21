@@ -7,10 +7,13 @@ import org.virtuslab.yaml.internal.load.parse.EventKind._
 class DirectiveSuite extends BaseYamlSuite {
 
   private def rejected(yaml: String)(implicit loc: munit.Location): Unit =
-    assert(parseYaml(yaml).isLeft, s"accepted: ${yaml.replace("\n", "\\n")}")
+    assert(parseManyYamls(yaml).isLeft, s"accepted: ${yaml.replace("\n", "\\n")}")
 
   private def accepted(yaml: String)(implicit loc: munit.Location): Unit =
-    assert(parseYaml(yaml).isRight, s"rejected: ${yaml.replace("\n", "\\n")}: ${parseYaml(yaml)}")
+    assert(
+      parseManyYamls(yaml).isRight,
+      s"rejected: ${yaml.replace("\n", "\\n")}: ${parseManyYamls(yaml)}"
+    )
 
   private def scalar(yaml: String): Either[YamlError, Any] =
     parseYaml(yaml).map { case Node.ScalarNode(v, _) => v; case other => other }

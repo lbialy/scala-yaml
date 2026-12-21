@@ -49,13 +49,21 @@ final class KindlingsYamlDecoderSpec extends MacroSuite {
         YamlDecoder.decode[SimplePerson](node) ==> Right(SimplePerson("Alice", 30))
       }
 
-      test("a repeated key gives its last value, as scala-yaml") {
+      test("a repeated key is an error by default (ParseSettings.duplicateKeys)") {
         val yaml = "name: Alice\nage: 30\nname: Bob\nage: 31"
-        YamlDecoder.fromYamlString[SimplePerson](yaml) ==> Right(SimplePerson("Bob", 31))
+        assert(
+          YamlDecoder
+            .fromYamlString[SimplePerson](yaml)
+            .left
+            .exists(_.msg.contains("Duplicate key"))
+        )
         val decoder = YamlDecoder.derive[SimplePerson]
-        internal.derivation.runtime.YamlDerivationUtils
-          .parseAndDecode[SimplePerson](yaml, decoder.construct(_)) ==>
-          Right(SimplePerson("Bob", 31))
+        assert(
+          internal.derivation.runtime.YamlDerivationUtils
+            .parseAndDecode[SimplePerson](yaml, decoder.construct(_))
+            .left
+            .exists(_.msg.contains("Duplicate key"))
+        )
       }
 
       test("a mapping with a key that is not a scalar fails, as scala-yaml") {

@@ -70,15 +70,6 @@ class PresentationSuite extends munit.FunSuite {
     )
   }
 
-  test("duplicate keys: every key is kept and a lookup finds the last, small or large") {
-    for (n <- List(2, 20)) {
-      val filler = (1 to n).map(i => s"f$i: x").mkString("\n")
-      val ms     = mapping(parse(s"a: 1\n$filler\na: 2"))
-      assertEquals(ms.size, n + 2)
-      assertEquals(ms.get(ScalarNode("a")).map(_.asInstanceOf[ScalarNode].value), Some("2"))
-    }
-  }
-
   // --- presentation of scalars ---
 
   test("nodes built in code have an empty presentation") {
