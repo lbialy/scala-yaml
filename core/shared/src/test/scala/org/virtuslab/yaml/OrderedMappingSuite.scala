@@ -32,11 +32,54 @@ class OrderedMappingSuite extends munit.FunSuite {
     assertEquals(keys(parseYaml(flow).toOption.get), names)
   }
 
-  test("a parsed mapping is a VectorMap") {
-    parseYaml("b: 1\na: 2").toOption.get match {
-      case MappingNode(ms, _) => assert(ms.isInstanceOf[VectorMap[_, _]], ms.getClass.toString)
+  private def parsedMap(n: Int): Map[Node, Node] =
+    parseYaml((1 to n).map(i => s"k${n - i}: v$i").mkString("\n")).toOption.get match {
+      case MappingNode(ms, _) => ms
       case other              => fail(other.toString)
     }
+
+  test("a parsed mapping answers lookups, small and large") {
+    for (n <- List(0, 1, 2, 8, 9, 20, 300)) {
+      val ms = if (n == 0) Map.empty[Node, Node] else parsedMap(n)
+      assertEquals(ms.size, n)
+      assertEquals(ms.isEmpty, n == 0)
+      for ((k, v) <- ms.toList) {
+        assertEquals(ms.get(k), Some(v))
+        assert(ms.contains(k))
+      }
+      assertEquals(ms.get(ScalarNode("absent")), None)
+      assert(!ms.contains(ScalarNode("absent")))
+      assertEquals(ms.keys.size, n)
+      assertEquals(ms.values.size, n)
+    }
+  }
+
+  test("operations on a parsed mapping keep the order") {
+    val ms    = parsedMap(12)
+    val keys  = ms.keys.toList
+    val first = keys.head
+    assertEquals(ms.updated(first, ScalarNode("x")).keys.toList, keys)
+    assertEquals(
+      ms.updated(ScalarNode("new"), ScalarNode("x")).keys.toList,
+      keys :+ ScalarNode("new")
+    )
+    assertEquals(ms.removed(first).keys.toList, keys.tail)
+    assertEquals(ms.filter { case (k, _) => k != first }.keys.toList, keys.tail)
+    assertEquals(ms.map { case (k, v) => (k, v) }.keys.toList, keys)
+    assertEquals(
+      (ms ++ Map(ScalarNode("z") -> ScalarNode("1"))).keys.toList,
+      keys :+ ScalarNode("z")
+    )
+    assertEquals(ms.toList.map(_._1), keys)
+  }
+
+  test("a parsed mapping equals a map with the same entries, and hashes alike") {
+    val ms    = parsedMap(12)
+    val other = VectorMap.from(ms.toList.reverse)
+    assertEquals(ms, other)
+    assertEquals(other, ms)
+    assertEquals(ms.hashCode, other.hashCode)
+    assertEquals(ms.toMap, ms)
   }
 
   test("MappingNode.apply keeps the order of its pairs (Node pairs)") {

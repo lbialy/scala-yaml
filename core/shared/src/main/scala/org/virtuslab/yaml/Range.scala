@@ -18,6 +18,11 @@ final case class Range(
         |${" " * spaces}^""".stripMargin
   }
 
+  // The generated hashCode would hash the whole input on every call, which makes hashing a node
+  // (and so building a hash-based mapping) cost as much as the document is long. Equal ranges
+  // have equal positions, so hashing the positions alone is consistent with equals.
+  override def hashCode: Int = 31 * start.hashCode + end.hashCode
+
   def withEndPos(end: Position): Range =
     copy(
       end = Some(end)

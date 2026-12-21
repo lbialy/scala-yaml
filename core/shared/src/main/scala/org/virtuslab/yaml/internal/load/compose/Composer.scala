@@ -2,7 +2,6 @@ package org.virtuslab.yaml.internal.load.compose
 
 import scala.annotation.tailrec
 import scala.collection.mutable
-import scala.collection.immutable.VectorMap
 import org.virtuslab.yaml.ComposerError
 import org.virtuslab.yaml.ParseSettings
 import org.virtuslab.yaml.Node
@@ -98,11 +97,9 @@ object ComposerImpl extends Composer {
     var firstChildPos: Option[Range]       = None
   }
   private final class MapFrame(anchor: Option[Anchor]) extends Frame(anchor) {
-    // keeps the order of the keys; looking a key up is effectively constant time
-    val mappings: mutable.Builder[(Node, Node), VectorMap[Node, Node]] =
-      VectorMap.newBuilder[Node, Node]
-    var key: Node                    = null // waiting for its value
-    var firstChildPos: Option[Range] = None
+    val mappings: OrderedNodeMap.Builder = new OrderedNodeMap.Builder
+    var key: Node                        = null // waiting for its value
+    var firstChildPos: Option[Range]     = None
   }
 
   /**
@@ -162,7 +159,7 @@ object ComposerImpl extends Composer {
               case f: MapFrame =>
                 if (f.key eq null) f.key = node
                 else {
-                  f.mappings.addOne((f.key, node))
+                  f.mappings.addOne(f.key, node)
                   f.firstChildPos = f.key.pos
                   f.key = null
                 }
