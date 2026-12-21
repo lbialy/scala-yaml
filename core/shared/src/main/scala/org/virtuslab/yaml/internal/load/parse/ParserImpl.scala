@@ -494,6 +494,7 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
       metadata: NodeEventMetadata = NodeEventMetadata.empty
   ): (NodeEventMetadata, Token) = token.kind match {
     case a: TokenKind.Anchor =>
+      if (metadata.anchor.isDefined) throw ParseError.from("A node cannot have two anchors", token)
       in.popToken()
       parseNodeAttributes(in.peekTokenUnsafe(), metadata.withAnchor(new Anchor(a.value)))
     case t: TokenKind.Tag =>

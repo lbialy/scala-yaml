@@ -225,7 +225,9 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
           val sb = new java.lang.StringBuilder
           while ({
             val c = in.peek()
-            if (c == '[' || c == ']' || c == '{' || c == '}') {
+            if (
+              c == '[' || c == ']' || c == '{' || c == '}' || (c == ',' && !ctx.isInFlowCollection)
+            ) {
               throw ScannerError.from(in.range, "Invalid character in tag")
             } else if (c == EOF) {
               throw ScannerError.from(in.range, "Input stream ended unexpectedly")
@@ -248,7 +250,9 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
               val sb = new java.lang.StringBuilder
               while ({
                 val c = in.peek()
-                if (c == '[' || c == ']' || c == '{' || c == '}') {
+                if (
+                  c == '[' || c == ']' || c == '{' || c == '}' || (c == ',' && !ctx.isInFlowCollection)
+                ) {
                   throw ScannerError.from(in.range, "Invalid character in tag")
                 } else if (c == EOF) {
                   throw ScannerError.from(in.range, "Input stream ended unexpectedly")
@@ -355,7 +359,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
             val e = in.peek(1)
             if (e == '\n' || e == '\r') {
               in.skipCharacter() // skip '\'
-              foldFlowBreak(sb, trimFloor, escaped = true)
+              foldFlowBreak(sb, trimFloor, escaped = true, quoted = true)
               checkNoDocumentMarkerInQuotedScalar()
             } else {
               readEscape(sb)
@@ -366,7 +370,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
             throw ScannerError.from(in.range, "Unterminated double quoted scalar")
           case c =>
             if (in.isNewline) {
-              foldFlowBreak(sb, trimFloor, escaped = false)
+              foldFlowBreak(sb, trimFloor, escaped = false, quoted = true)
               checkNoDocumentMarkerInQuotedScalar()
             } else {
               in.skipCharacter()
@@ -399,7 +403,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
             throw ScannerError.from(in.range, "Unterminated single quoted scalar")
           case c =>
             if (in.isNewline) {
-              foldFlowBreak(sb, 0, escaped = false)
+              foldFlowBreak(sb, 0, escaped = false, quoted = true)
               checkNoDocumentMarkerInQuotedScalar()
             } else {
               in.skipCharacter()
@@ -491,6 +495,9 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
             throw ScannerError.from(in.range, "Content is not allowed after document end marker")
           }
           queue.appendAll(ctx.parseDocumentEnd())
+        } else if (c == '@' || c == '`') {
+          // reserved indicators: they cannot start a plain scalar (YAML 1.2.2, 5.3)
+          throw ScannerError.from(in.range, s"'${c.toChar}' is reserved and cannot start a node")
         } else {
           val isInFlowCollection = ctx.isInFlowCollection
 
@@ -1023,7 +1030,8 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
       sb: java.lang.StringBuilder,
       trimFloor: Int,
       escaped: Boolean,
-      commentEnds: Boolean = false
+      commentEnds: Boolean = false,
+      quoted: Boolean = false
   ): Unit = {
     if (!escaped) {
       var end = sb.length
@@ -1040,6 +1048,13 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
         emptyLines += 1
         in.skipCharacter()
       } else continue = false
+    }
+    // the lines of a quoted scalar are indented more than the block node that holds it
+    if (quoted && in.peek() != EOF && in.column <= ctx.indent) {
+      throw ScannerError.from(
+        in.range,
+        "The lines of a multi-line quoted scalar must be indented more than the enclosing block"
+      )
     }
     if (emptyLines == 0) {
       if (!escaped) sb.append(' ')
