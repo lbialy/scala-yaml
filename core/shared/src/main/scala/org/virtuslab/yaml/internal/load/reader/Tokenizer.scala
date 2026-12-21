@@ -245,71 +245,22 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         // an escape sequence produces content: whitespace it yields is never folded away
         var trimFloor = 0
 
-        def hexValue(c: Int): Int =
-          if (c >= '0' && c <= '9') c - 48
-          else if (c >= 'a' && c <= 'f') c - 87
-          else if (c >= 'A' && c <= 'F') c - 55
-          else -1
-
         @tailrec
         def readScalar(): String = in.peek() match {
           case '"' =>
             in.skipCharacter()
             sb.toString
           case '\\' =>
-            in.peek(1) match {
-              case 'n' =>
-                in.skipN(2)
-                sb.append('\n')
-                trimFloor = sb.length
-                readScalar()
-              case 'r' =>
-                in.skipN(2)
-                sb.append('\r')
-                trimFloor = sb.length
-                readScalar()
-              case 't' =>
-                in.skipN(2)
-                sb.append('\t')
-                trimFloor = sb.length
-                readScalar()
-              case 'b' =>
-                in.skipN(2)
-                sb.append('\b')
-                trimFloor = sb.length
-                readScalar()
-              case 'f' =>
-                in.skipN(2)
-                sb.append('\f')
-                trimFloor = sb.length
-                readScalar()
-              case '\n' | '\r' =>
-                in.skipCharacter() // skip '\'
-                foldFlowBreak(sb, trimFloor, escaped = true)
-                checkNoDocumentMarkerInQuotedScalar()
-                readScalar()
-              case 'u' =>
-                val h1 = hexValue(in.peek(2))
-                val h2 = hexValue(in.peek(3))
-                val h3 = hexValue(in.peek(4))
-                val h4 = hexValue(in.peek(5))
-                if ((h1 | h2 | h3 | h4) >= 0) {
-                  in.skipN(6)
-                  sb.append(((h1 << 12) | (h2 << 8) | (h3 << 4) | h4).toChar)
-                } else {
-                  in.skipN(2)
-                  sb.append('u')
-                }
-                trimFloor = sb.length
-                readScalar()
-              case EOF =>
-                throw ScannerError.from(in.range, "Unterminated double quoted scalar")
-              case c =>
-                in.skipN(2)
-                sb.append(c.toChar)
-                trimFloor = sb.length
-                readScalar()
+            val e = in.peek(1)
+            if (e == '\n' || e == '\r') {
+              in.skipCharacter() // skip '\'
+              foldFlowBreak(sb, trimFloor, escaped = true)
+              checkNoDocumentMarkerInQuotedScalar()
+            } else {
+              readEscape(sb)
+              trimFloor = sb.length
             }
+            readScalar()
           case EOF =>
             throw ScannerError.from(in.range, "Unterminated double quoted scalar")
           case c =>
@@ -866,6 +817,69 @@ private final class StringTokenizer(str: String) extends Tokenizer {
 
   def skipSpaces(): Unit =
     while (in.peek() == ' ') in.skipCharacter()
+
+  private def hexValue(c: Int): Int =
+    if (c >= '0' && c <= '9') c - '0'
+    else if (c >= 'a' && c <= 'f') c - 'a' + 10
+    else if (c >= 'A' && c <= 'F') c - 'A' + 10
+    else -1
+
+  /**
+   * An escape sequence of a double-quoted scalar (YAML 1.2.2, 5.7). The cursor is on the
+   * backslash; the character it stands for is appended to `sb`. Anything else after the backslash
+   * is an error.
+   */
+  private def readEscape(sb: java.lang.StringBuilder): Unit = {
+    val start = in.range
+    val e     = in.peek(1)
+    def hex(digits: Int): Int = {
+      var code = 0
+      var i    = 0
+      while (i < digits) {
+        val h = hexValue(in.peek(2 + i))
+        if (h < 0) throw ScannerError.from(start, "Invalid hexadecimal escape sequence")
+        code = (code << 4) | h
+        i += 1
+      }
+      in.skipN(2 + digits)
+      code
+    }
+    e match {
+      case 'x' => sb.append(hex(2).toChar)
+      case 'u' => sb.append(hex(4).toChar) // a surrogate pair is written as two escapes
+      case 'U' =>
+        val code = hex(8)
+        if (code > 0x10ffff || code >= 0xd800 && code <= 0xdfff) {
+          throw ScannerError.from(start, "Invalid Unicode code point in an escape sequence")
+        }
+        sb.appendCodePoint(code)
+      case _ =>
+        val c = e match {
+          case '0'  => '\u0000'
+          case 'a'  => '\u0007'
+          case 'b'  => '\b'
+          case 't'  => '\t'
+          case '\t' => '\t'
+          case 'n'  => '\n'
+          case 'v'  => '\u000b'
+          case 'f'  => '\f'
+          case 'r'  => '\r'
+          case 'e'  => '\u001b'
+          case ' '  => ' '
+          case '"'  => '"'
+          case '/'  => '/'
+          case '\\' => '\\'
+          case 'N'  => '\u0085'
+          case '_'  => '\u00a0'
+          case 'L'  => '\u2028'
+          case 'P'  => '\u2029'
+          case EOF  => throw ScannerError.from(start, "Unterminated double quoted scalar")
+          case _    => throw ScannerError.from(start, s"Invalid escape sequence \\${e.toChar}")
+        }
+        in.skipN(2)
+        sb.append(c)
+    }
+  }
 
   /**
    * Flow line folding (YAML 1.2.2, 6.5), shared by plain, single-quoted and double-quoted
