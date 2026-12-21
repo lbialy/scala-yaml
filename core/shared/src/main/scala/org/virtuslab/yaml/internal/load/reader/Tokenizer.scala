@@ -180,12 +180,16 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         appendKeyToken(queue, new Token(tag, range), range)
       case '%' =>
         val range = in.range
+        // a directive is a line of its own, before a document (YAML 1.2.2, 6.8)
+        if (in.column != 0) {
+          throw ScannerError.from(in.range, "'%' cannot start a token here, only a directive line")
+        }
         in.skipCharacter() // skip %
         in.peek() match {
-          case 'Y' if in.peekN(4) == "YAML" =>
+          case 'Y' if in.peekN(4) == "YAML" && !Chars.isNsChar(in.peek(4)) =>
             in.skipN(4)
-            throw ScannerError.from(in.range, "YAML directives are not supported yet.")
-          case 'T' if in.peekN(3) == "TAG" =>
+            queue.append(new Token(scanYamlDirective(), range))
+          case 'T' if in.peekN(3) == "TAG" && !Chars.isNsChar(in.peek(3)) =>
             in.skipN(3)
 
             def parseTagHandle(): TagHandle =
@@ -227,7 +231,14 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             queue.append(
               new Token(new TokenKind.TagDirective(parseTagHandle(), parseTagPrefix()), range)
             )
-          case _ => throw ScannerError.from(in.range, "Unknown directive, expected YAML or TAG")
+          case c if Chars.isNsChar(c) =>
+            // reserved directive: ignored (a processor should warn)
+            val name = new java.lang.StringBuilder
+            while (Chars.isNsChar(in.peek())) name.append(in.read())
+            queue.append(
+              new Token(new TokenKind.Directive(name.toString, scanDirectiveRest()), range)
+            )
+          case _ => throw ScannerError.from(in.range, "A directive needs a name after '%'")
         }
       case '"' =>
         val sb = new java.lang.StringBuilder
@@ -602,6 +613,45 @@ private final class StringTokenizer(str: String) extends Tokenizer {
       in.skipCharacter()
       new Some(c - '0')
     } else None
+  }
+
+  /** The rest of a directive line: white space, then optionally a comment (the `#` after a blank). */
+  private def scanDirectiveRest(): String = {
+    val sb = new java.lang.StringBuilder
+    while (!in.isEnd && !in.isNewline) {
+      val c = in.peek()
+      if (c == '#' && Chars.isWhite(in.peekBack(1))) {
+        while (!in.isEnd && !in.isNewline) in.skipCharacter()
+      } else sb.append(in.read())
+    }
+    sb.toString.trim
+  }
+
+  /** `%YAML 1.2`: the cursor is just after the name; a version `major.minor` is required. */
+  private def scanYamlDirective(): TokenKind.Directive = {
+    val at = in.range
+    in.skipWhitespaces()
+    var major = 0
+    var minor = 0
+    def digits(): Int = {
+      var n      = 0
+      var number = 0
+      while (in.peek() >= '0' && in.peek() <= '9') {
+        number = Math.min(number * 10 + (in.read() - '0'), 1000000)
+        n += 1
+      }
+      if (n == 0) throw ScannerError.from(at, "%YAML needs a version like 1.2")
+      number
+    }
+    major = digits()
+    if (in.peek() != '.') throw ScannerError.from(at, "%YAML needs a version like 1.2")
+    in.skipCharacter()
+    minor = digits()
+    // 1.x is accepted (a version above 1.2 deserves a warning), another major version is not
+    if (major != 1) throw ScannerError.from(at, s"Unsupported YAML version $major.$minor")
+    val rest = scanDirectiveRest()
+    if (rest.nonEmpty) throw ScannerError.from(at, "Unexpected content after the %YAML version")
+    new TokenKind.Directive("YAML", s"$major.$minor")
   }
 
   def skipUntilNextToken(): Unit = {

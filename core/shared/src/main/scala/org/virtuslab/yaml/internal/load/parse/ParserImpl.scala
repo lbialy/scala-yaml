@@ -106,6 +106,9 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
   // A document without `---` can only be the first one, or follow a document ended by `...`
   private var documents         = 0
   private var lastEndedExplicit = false
+  // directives were read and the `---` they need has not come yet; `%YAML` once per document
+  private var directivesPending = false
+  private var yamlDirectiveSeen = false
 
   def getEvents(): Either[YamlError, List[Event]] =
     try {
@@ -133,8 +136,10 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
 
   // Nothing may follow the last document: `[a] ]` is not a document and a stray token.
   private def parseStreamEnd(token: Token) =
-    if (token.kind eq TokenKind.StreamEnd) Event(EventKind.StreamEnd, token.range)
-    else throw ParseError.from(TokenKind.StreamEnd, token)
+    if (token.kind eq TokenKind.StreamEnd) {
+      if (directivesPending) throw ParseError.from(TokenKind.DocumentStart, token)
+      Event(EventKind.StreamEnd, token.range)
+    } else throw ParseError.from(TokenKind.StreamEnd, token)
 
   private def parseStreamStart(token: Token) = {
     productions.prepend(ParseStreamEnd).prepend(ParseDocumentStartOpt)
@@ -142,6 +147,11 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
   }
 
   private def parseDocumentStart(token: Token) = {
+    if (directivesPending && (token.kind ne TokenKind.DocumentStart)) {
+      throw ParseError.from(TokenKind.DocumentStart, token)
+    }
+    directivesPending = false
+    yamlDirectiveSeen = false
     documents += 1
     productions.prepend(ParseDocumentEnd).prepend(ParseNode)
     Event(
@@ -157,8 +167,21 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
 
   private def parseDocumentStartOpt(token: Token) = {
     token.kind match {
+      case _: TokenKind.TagDirective | _: TokenKind.Directive
+          if documents > 0 && !lastEndedExplicit =>
+        // a directive after a document needs the `...` that ends it first
+        throw ParseError.from(TokenKind.DocumentEnd, token)
       case td: TokenKind.TagDirective =>
         directives.update(td.handle.value, td.prefix.value)
+        directivesPending = true
+        in.popToken()
+        productions.prepend(ParseDocumentStartOpt) // call self once again
+      case d: TokenKind.Directive =>
+        if (d.name == "YAML") {
+          if (yamlDirectiveSeen) throw ParseError.from("A single %YAML directive", token)
+          yamlDirectiveSeen = true
+        }
+        directivesPending = true
         in.popToken()
         productions.prepend(ParseDocumentStartOpt) // call self once again
       case _: TokenKind.DocumentEnd.type => // document end marker without preceding document

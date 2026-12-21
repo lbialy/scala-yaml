@@ -14,13 +14,16 @@ final case class Token(kind: TokenKind, range: Range) {
 
 sealed abstract class TokenKind
 object TokenKind {
-  case object StreamStart                                             extends TokenKind
-  case object StreamEnd                                               extends TokenKind
-  case object DocumentStart                                           extends TokenKind
-  case object DocumentEnd                                             extends TokenKind
-  case class Anchor(value: String)                                    extends TokenKind
-  case class Alias(value: String)                                     extends TokenKind
-  case class TagDirective(handle: TagHandle, prefix: TagPrefix)       extends TokenKind
+  case object StreamStart                                       extends TokenKind
+  case object StreamEnd                                         extends TokenKind
+  case object DocumentStart                                     extends TokenKind
+  case object DocumentEnd                                       extends TokenKind
+  case class Anchor(value: String)                              extends TokenKind
+  case class Alias(value: String)                               extends TokenKind
+  case class TagDirective(handle: TagHandle, prefix: TagPrefix) extends TokenKind
+
+  /** `%YAML` (with its version) or a reserved directive: accepted, with no other effect. */
+  case class Directive(name: String, parameters: String)              extends TokenKind
   case class Tag(value: TagValue)                                     extends TokenKind
   case object MappingStart                                            extends TokenKind
   case object SequenceStart                                           extends TokenKind

@@ -35,28 +35,17 @@ class TagSuite extends BaseYamlSuite {
     assertEquals(yaml.events, Right(expectedEvents))
   }
 
-  // from test 9HCY
+  // from test 9HCY: a directive after a document needs the `...` that ends it
   test("scalar before directive") {
     val yaml = """|!foo "bar"
                   |%TAG ! tag:example.com,2000:app/
                   |---
                   |!foo "bar"
                   |""".stripMargin
-    val expectedEvents = List(
-      StreamStart,
-      DocumentStart(),
-      Scalar("bar", ScalarStyle.DoubleQuoted, NodeEventMetadata(CustomTag("!foo"))),
-      DocumentEnd(),
-      DocumentStart(explicit = true),
-      Scalar(
-        "bar",
-        ScalarStyle.DoubleQuoted,
-        NodeEventMetadata(CustomTag("tag:example.com,2000:app/foo"))
-      ),
-      DocumentEnd(),
-      StreamEnd
-    )
-    assertEquals(yaml.events, Right(expectedEvents))
+    assert(yaml.events.isLeft)
+    assert(parseYaml(yaml).isLeft)
+    val ended = yaml.replace("\n%TAG", "\n...\n%TAG")
+    assert(ended.events.isRight, ended.events.toString)
   }
 
   // from test 6CK3
