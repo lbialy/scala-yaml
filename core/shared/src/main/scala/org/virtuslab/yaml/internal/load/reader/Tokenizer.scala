@@ -347,138 +347,8 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         val scalarToken =
           new Token(Scalar(readScalar(), ScalarStyle.SingleQuoted), range.withEndPos(in.pos))
         appendKeyToken(queue, scalarToken, range)
-      case '>' =>
-        val sb    = new java.lang.StringBuilder
-        val range = in.range
-        in.skipCharacter() // skip >
-        var indentation       = parseIndentationIndicator()
-        val chompingIndicator = parseChompingIndicator()
-        if (indentation eq None) indentation = parseIndentationIndicator()
-        parseBlockHeader()
-        if (indentation eq None) {
-          checkBlockScalarLeadingTab()
-          skipUntilNextToken()
-        }
-        val foldedIndent = indentation match {
-          case Some(fi) => blockScalarIndent(fi)
-          case _        => in.column
-        }
-        skipUntilNextIndent(foldedIndent)
-
-        @tailrec
-        def readFolded(
-            prevCharWasNewline: Boolean = false,
-            thisLineIsIndented: Boolean = false
-        ): String = {
-          in.peek() match {
-            case _ if in.isNewline =>
-              if (in.isNextNewline) {
-                while (in.isNextNewline) {
-                  in.skipCharacter()
-                  sb.append('\n')
-                }
-                if (in.peek() != EOF) {
-                  in.skipCharacter()
-                  skipUntilNextIndent(foldedIndent)
-                }
-                if (in.column != foldedIndent || in.peek() == EOF || isDocumentMarker) {
-                  if (chompingIndicator eq BlockChompingIndicator.Keep) sb.append('\n')
-                  sb.toString
-                } else readFolded(prevCharWasNewline = true)
-              } else {
-                in.skipCharacter() // skip newline
-                skipUntilNextIndent(foldedIndent)
-                if (in.column != foldedIndent || in.peek() == EOF || isDocumentMarker) {
-                  chompingIndicator match {
-                    case _: Keep.type => // if keep, strip all trailing newlines and spaces but count them and append counted amount of newlines
-                      var count = 1
-                      while ({
-                        val lastChar = sb.charAt(sb.length - 1)
-                        lastChar == '\n' || lastChar == ' '
-                      }) {
-                        sb.deleteCharAt(sb.length - 1)
-                        count += 1
-                      }
-                      while (count > 0) {
-                        sb.append('\n')
-                        count -= 1
-                      }
-                    case _: Strip.type => // if strip, strip all trailing newlines and spaces
-                      while ({
-                        val lastChar = sb.charAt(sb.length - 1)
-                        lastChar == '\n' || lastChar == ' '
-                      }) sb.deleteCharAt(sb.length - 1)
-                    case _ => // if clip, strip all trailing newlines and spaces and append a single newline
-                      while ({
-                        val lastChar = sb.charAt(sb.length - 1)
-                        lastChar == '\n' || lastChar == ' '
-                      }) sb.deleteCharAt(sb.length - 1)
-                      sb.append('\n')
-                  }
-                  sb.toString // final result
-                } else {
-                  sb.append({
-                    if (prevCharWasNewline || thisLineIsIndented) '\n'
-                    else ' '
-                  })
-                  readFolded(prevCharWasNewline = true)
-                }
-              }
-            case ' ' if in.column == foldedIndent => // beginning of a line that is indented
-              if (prevCharWasNewline) { // we are at the beginning of a line that is indented
-                sb.setCharAt(sb.length() - 1, '\n') // replace last space with a newline
-              }
-              sb.append(in.read())
-              readFolded(thisLineIsIndented = true)
-            case EOF => sb.toString
-            case _ =>
-              sb.append(in.read())
-              readFolded(thisLineIsIndented = thisLineIsIndented)
-          }
-        }
-
-        val chompedScalar =
-          if (isDocumentMarker) ""
-          else chompingIndicator.removeBlankLinesAtEnd(readFolded())
-        ctx.allowKeys() // the scalar consumed its last line break
-        queue.append(new Token(Scalar(chompedScalar, ScalarStyle.Folded), range))
-      case '|' =>
-        val sb    = new java.lang.StringBuilder
-        val range = in.range
-        in.skipCharacter() // skip |
-        var indentation       = parseIndentationIndicator()
-        val chompingIndicator = parseChompingIndicator()
-        if (indentation eq None) indentation = parseIndentationIndicator()
-        parseBlockHeader()
-        if (indentation eq None) {
-          checkBlockScalarLeadingTab()
-          in.skipWhitespaces()
-        }
-        val foldedIndent = indentation match {
-          case Some(fi) => blockScalarIndent(fi)
-          case _        => in.column
-        }
-        skipUntilNextIndent(foldedIndent)
-
-        @tailrec
-        def readLiteral(): String =
-          if (in.peek() == EOF) sb.toString
-          else if (in.isNewline) {
-            sb.append(in.read())
-            skipUntilNextIndent(foldedIndent)
-            if (!(in.isWhite || in.isNewline) && in.column != foldedIndent || isDocumentMarker)
-              sb.toString
-            else readLiteral()
-          } else {
-            sb.append(in.read())
-            readLiteral()
-          }
-
-        val chompedScalar =
-          if (isDocumentMarker) ""
-          else chompingIndicator.removeBlankLinesAtEnd(readLiteral())
-        ctx.allowKeys() // the scalar consumed its last line break
-        queue.append(new Token(Scalar(chompedScalar, ScalarStyle.Literal), range))
+      case '|' => queue.append(scanBlockScalar(folded = false))
+      case '>' => queue.append(scanBlockScalar(folded = true))
       case '*' =>
         val aliasToken = parseAnchorToken(true)
         appendKeyToken(queue, aliasToken, aliasToken.range)
@@ -707,13 +577,6 @@ private final class StringTokenizer(str: String) extends Tokenizer {
       case _ => BlockChompingIndicator.Clip
     }
 
-  /**
-   * The indentation indicator is relative to the indentation of the parent node,
-   * which is 0 for a block scalar at the top level of a document.
-   */
-  private def blockScalarIndent(indentationIndicator: Int): Int =
-    Math.max(ctx.indent, 0) + indentationIndicator
-
   private def parseIndentationIndicator(): Option[Int] = {
     val c = in.peek()
     if (c >= '1' && c <= '9') {
@@ -756,37 +619,136 @@ private final class StringTokenizer(str: String) extends Tokenizer {
   }
 
   /**
-   * Leading lines of a block scalar without an indentation indicator. A tab in the indentation
-   * of a line that holds more than whitespace cannot be content of the scalar, and leading empty
-   * lines may not be indented more than the first line with content.
+   * Block scalars, literal `|` and folded `>` (YAML 1.2.2, 8.1). The cursor is on the indicator.
+   *
+   * The content is made of the lines indented by at least the content indentation: the
+   * indentation indicator added to the indentation of the parent node, or, without an indicator,
+   * the indentation of the first line that is not empty. Empty lines (nothing but spaces, up to
+   * the content indentation) before it are content, and may not be indented more than it. A
+   * line indented less than that, or a document marker, ends the scalar; empty lines before the
+   * end are subject to chomping only.
    */
-  private def checkBlockScalarLeadingTab(): Unit = {
-    var k        = 0
-    var maxBlank = 0
-    var done     = false
-    while (!done) {
+  private def scanBlockScalar(folded: Boolean): Token = {
+    val range = in.range
+    in.skipCharacter() // skip | or >
+    var indentation       = parseIndentationIndicator()
+    val chompingIndicator = parseChompingIndicator()
+    if (indentation eq None) indentation = parseIndentationIndicator()
+    parseBlockHeader()
+
+    val parentIndent = ctx.indent // -1 at the top level
+    var indent = indentation match {
+      // at the top level the indicator counts from 0, as in libyaml
+      case Some(m) => Math.max(parentIndent, 0) + m
+      case _       => -1 // detected from the first line that is not empty
+    }
+    val len            = str.length
+    val sb             = new java.lang.StringBuilder
+    var emptyLines     = 0     // empty lines since the last line with content
+    var maxEmptySpaces = 0     // widest of the empty lines before the first line with content
+    var hasContent     = false // there is a line with content
+    var moreIndented   = false // the last line with content started with white space
+    var finalBreak     = false // the last line with content ends with a line break
+    var done           = false
+
+    while (!done && !in.isEnd) {
       var spaces = 0
-      while (in.peek(k + spaces) == ' ') spaces += 1
-      val c = in.peek(k + spaces)
-      if (c == '\t' && spaces <= ctx.indent) {
-        throw ScannerError.from(in.range, "Tabs are not allowed as indentation of a block scalar")
-      }
-      var j = k + spaces
-      while (Chars.isWhite(in.peek(j))) j += 1
-      val brk = in.breakLength(j)
-      if (brk > 0) {
-        maxBlank = Math.max(maxBlank, spaces)
-        k = j + brk
-      } else {
-        if (in.peek(j) != EOF && spaces > ctx.indent && spaces < maxBlank) {
-          throw ScannerError.from(
-            in.range,
-            "Leading empty lines of a block scalar are indented more than its first line"
-          )
+      while (in.peek(spaces) == ' ') spaces += 1
+      val next  = in.peek(spaces)
+      val blank = next == EOF || Chars.isBreak(next)
+      if (spaces == 0 && isDocumentMarker) done = true
+      else {
+        if (indent < 0 && !blank) { // the first line with content decides the indentation
+          if (spaces <= parentIndent) {
+            if (next == '\t') {
+              throw ScannerError.from(in.range, "Tabs are not allowed as indentation")
+            }
+            done = true
+          } else if (maxEmptySpaces > spaces) {
+            throw ScannerError.from(
+              in.range,
+              "Leading empty lines of a block scalar are indented more than its first line"
+            )
+          } else indent = spaces
         }
-        done = true
+        if (!done) {
+          if (indent < 0 || blank && spaces <= indent) { // an empty line
+            if (indent < 0) maxEmptySpaces = Math.max(maxEmptySpaces, spaces)
+            emptyLines += 1
+            skipLine()
+          } else if (spaces < indent) done = true // indented less: the scalar has ended
+          else {
+            // a line with content, which may be nothing but spaces beyond the indentation
+            in.skipInLine(indent)
+            val from = in.offset
+            var end  = from
+            while (
+              end < len && {
+                val ch = str.charAt(end)
+                ch != '\n' && ch != '\r'
+              }
+            ) {
+              val ch = str.charAt(end)
+              if (ch < ' ' && ch != '\t' || ch >= '\u007f' && !Chars.isPrintable(ch)) {
+                in.skipInLine(end - from)
+                in.skipCharacter() // reports the character
+              }
+              end += 1
+            }
+            val startsWhite = end > from && Chars.isWhite(str.charAt(from))
+            if (!hasContent) appendLineFeeds(sb, emptyLines) // leading empty lines are content
+            else if (folded && !moreIndented && !startsWhite) {
+              if (emptyLines == 0) sb.append(' ') else appendLineFeeds(sb, emptyLines)
+            } else appendLineFeeds(sb, emptyLines + 1)
+            sb.append(str, from, end)
+            hasContent = true
+            moreIndented = startsWhite
+            emptyLines = 0
+            in.skipInLine(end - from)
+            if (in.isNewline) {
+              in.skipCharacter()
+              finalBreak = true
+            } else {
+              // The end of the input ends the line, but only a line that is nothing but white space
+              // counts as having a line break (the yaml-test-suite expects it, L24T/01); text
+              // that runs into the end of the input keeps no final line feed, as in other parsers.
+              finalBreak = isBlankRange(from, end)
+            }
+          }
+        }
       }
     }
+
+    // the final line break and the empty lines after the last line with content
+    chompingIndicator match {
+      case Keep =>
+        if (hasContent && finalBreak) sb.append('\n')
+        appendLineFeeds(sb, emptyLines)
+      case Clip  => if (hasContent && finalBreak) sb.append('\n')
+      case Strip =>
+    }
+    ctx.allowKeys() // the scalar consumed its last line break
+    new Token(Scalar(sb.toString, if (folded) ScalarStyle.Folded else ScalarStyle.Literal), range)
+  }
+
+  private def isBlankRange(from: Int, until: Int): Boolean = {
+    var i = from
+    while (i < until && Chars.isWhite(str.charAt(i))) i += 1
+    i == until
+  }
+
+  private def appendLineFeeds(sb: java.lang.StringBuilder, n: Int): Unit = {
+    var i = 0
+    while (i < n) {
+      sb.append('\n')
+      i += 1
+    }
+  }
+
+  /** Consumes the rest of the current line and its break. */
+  private def skipLine(): Unit = {
+    while (!in.isEnd && !in.isNewline) in.skipCharacter()
+    if (in.isNewline) in.skipCharacter()
   }
 
   /** A comment must start the line or follow s-white. */
@@ -824,9 +786,6 @@ private final class StringTokenizer(str: String) extends Tokenizer {
 
   def skipSpaces(): Unit =
     while (in.peek() == ' ') in.skipCharacter()
-
-  def skipUntilNextIndent(indentBlock: Int): Unit =
-    while (in.peek() == ' ' && in.column < indentBlock) in.skipCharacter()
 
   /**
    * Flow line folding (YAML 1.2.2, 6.5), shared by plain, single-quoted and double-quoted
