@@ -200,7 +200,7 @@ Until group D is done, non-scalar keys cannot round-trip: the printer writes the
 The test suite says nothing about how often a feature is used. This is the judgement behind the group order, aimed at YAML as a configuration language (Docker Compose, Kubernetes, CI pipelines, OpenAPI):
 
 - **Common, do early:** block scalars `|` and `>` with chomping (ConfigMaps, CI scripts), multi-line quoted and plain scalars, multi-document streams (Kubernetes manifests), `%YAML 1.2` at the top of a file, comments (see [Comments](#comments)).
-- **Anchors and aliases are common, not fringe.** Compose files, GitLab CI, CircleCI and OpenAPI documents use them, usually with the **merge key** `<<: *defaults`. Anchors already mostly work (17 of 25 suite cases pass). Merge keys are not supported: they are a YAML 1.1 type, not part of the 1.2 core schema, so the suite does not test them. Add them as an opt-in feature, together with a **limit on alias expansion** (the composer has none, which leaves "billion laughs" inputs open).
+- **Anchors and aliases are common, not fringe.** Compose files, GitLab CI, CircleCI and OpenAPI documents use them, usually with the **merge key** `<<: *defaults`. Anchors already mostly work (17 of 25 suite cases pass). Merge keys are not supported: they are a YAML 1.1 type, not part of the 1.2 core schema, so the suite does not test them. Add them, on by default (see [Decisions](#decisions)), together with a **limit on alias expansion** (the composer has none, which leaves "billion laughs" inputs open).
 - **Uncommon, do last:** explicit `?` keys, collections as keys, empty keys (they cannot map to a Scala `Map[String, …]` anyway); `%TAG` directives, local and verbatim tags, the non-specific `!` tag; most wrongly-accepted inputs (the parser is too lenient, which rarely hurts users).
 
 ## Node model: order, presentation, equality
@@ -261,6 +261,35 @@ Two layers:
 1. **Semantic:** `parse(print(parse(x))) == parse(x)` with position-free, presentation-free equality. Inputs: every valid yaml-test-suite case that passes, and the LinkML corpus used by the benchmarks. Needs only position-free equality. Catches printer/parser disagreements such as bug 2 automatically.
 2. **Faithful:** with the comment setting on, `print(parse(x)) == x` for a curated corpus written in common styles (Compose files, Kubernetes manifests, CI configs, with comments and blank lines). Plus `parse(print(parse(x)))` equal to `parse(x)` *including* presentation. Byte identity for arbitrary input is not a goal (odd spacing inside flow collections, `key:   value`, trailing spaces). Needs ordered mappings, presentation and comments.
 
+## Decisions
+
+Taken on 2026-12-21. They override any open option elsewhere in this document.
+
+### Parse settings
+
+A new **`ParseSettings`** carries every parsing option. It is a `final class` with `withX` methods, not a case class, so options can be added later without breaking binary compatibility (the lesson from `YamlConfig`). It is passed like `LoadSettings` is today: an implicit parameter with a default, on `parseYaml`, `parseManyYamls` and `as[T]`.
+
+| Option | Default | Alternatives |
+|---|---|---|
+| Comments (with blank lines) | off | on |
+| Duplicate keys | **error** | keep last |
+| Several documents in `parseYaml` | **error**, the message points to `parseManyYamls` | keep first, keep last |
+| Merge keys `<<` | **on** | off (strict YAML 1.2 core schema) |
+| Maximum nesting depth | **50** (as snakeyaml) | any limit |
+| Maximum aliases to collections per document | **50** (as snakeyaml) | any limit |
+
+Each default is documented in the scaladoc and the docs site. The behaviour changes against 0.3.x go into the release notes: duplicate keys and multi-document input to `parseYaml` now fail, `<<` merges, and documents nested deeper than 50 levels fail.
+
+### Node model
+
+- **Mappings:** `VectorMap` behind the unchanged `Map[Node, Node]` type; insertion order kept by every constructor.
+- **Aliases:** an alias still resolves to the anchored node itself (one shared object). The anchor name is kept in the node's presentation. The printer writes `&a` on the first occurrence and `*a` whenever it meets the same object (by reference) again. Decoders, `NodeVisitor` and user pattern matches see no change.
+- **Equality:** content only (tag, value, children), ignoring positions and presentation, with presentation in one `presentation` field per node. Map lookups with user-built keys, duplicate-key detection (`a` and `"a"` are the same key) and comparisons in tests depend on it. A separate exact comparison (e.g. `sameAs`) also compares presentation, for the faithful iso tests.
+
+### Derivation
+
+- **Enums and sealed families of case objects are written as their names by default** (`YamlConfig.withEnumAsStrings` becomes the default). That fixes the data loss in [TODO.md](TODO.md). The change belongs on the `hearth-derivation` branch, not in the parser work.
+
 ## Roadmap
 
 The parser and composer are small and mostly sound. Their problems are specific: no explicit or collection keys, no end-of-stream check, recursion, the empty-node tag. Those are each a focused change.
@@ -271,11 +300,11 @@ The scanner is where the design is wrong. Items 1–5 are not bugs that can be f
 2. **Characters and reader.** Introduce YAML character classes (one place, spec production names), a reader with a real EOF sentinel, and CR/CRLF/LF handled in one function. Fixes bugs 4, 11, 17, 21, 23 and the lone-CR consumption bug; the base for group F1.
 3. **Scanner rewrite**, following the spec's productions and libyaml's simple-key table: one possible simple key per flow level with the 1024 limit, one line-folding routine shared by all scalar styles, block scalar indentation auto-detection that looks at leading empty lines, chomping done once. Groups E2, E1, G, F2. Design the key table so the `?` token fits in later, but leave group D for the end. Keep Plokhotnyuk's fast paths (bulk skipping of plain-scalar runs, no intermediate collections), since the perf gate measures against them.
 4. **Parser:** require `StreamEnd` after the last document; accept `%YAML`, ignore unknown directives (group C).
-5. **Composer:** iterative instead of recursive, or a configurable depth limit; catch non-`YamlError` throwables at the API boundary.
-6. **Node model:** ordered mappings, presentation, position-free equality, duplicate-key policy, all in one release.
+5. **Composer:** iterative instead of recursive, with the nesting-depth limit from `ParseSettings`; catch non-`YamlError` throwables at the API boundary.
+6. **Node model and `ParseSettings`:** ordered mappings, presentation, content-only equality, duplicate keys and multi-document policies, all in one release.
 7. **Semantic iso tests.**
 8. **Comments** behind the parser setting, then faithful iso tests. Later: `@comment` in derivation.
-9. **Merge keys** (opt-in) and an alias-expansion limit.
+9. **Merge keys** (on by default) and the alias and depth limits, all in `ParseSettings`.
 10. **Uncommon features:** groups B and D (the `?` token, explicit, empty and collection keys, key productions in the parser), then what is left of F3.
 
 Throughout: the ratchet (`loop/ratchet.txt`) must not lose a case, and `perf/gate.sh` must pass at every step.

@@ -41,21 +41,24 @@ Plan, reasoning and the grouped list of all 155 failing suite cases: [PARSER.md]
   blank lines, attached to nodes, written by the printer. Then faithful iso tests (`print(parse(x)) == x` on a
   curated Compose/Kubernetes/CI corpus).
 - [ ] 8b. Later: `@comment` annotation so derived encoders write comments.
-- [ ] 9. Merge keys `<<` (opt-in) and an alias-expansion limit.
+- [ ] 9. Merge keys `<<` (on by default) and the alias and depth limits (50 / 50) in `ParseSettings`.
 - [ ] 10. Uncommon features: groups B (tags) and D (explicit, empty and collection keys), then the rest of F3.
 - [ ] Remaining issues noted in Plokhotnyuk's code: partial escapes, escaped break plus empty line, quoted
   trailing whitespace, the AbstractMapView hack in Composer.
 
-## Decisions needed
+## Decisions
 
-- [ ] `parseYaml` on multi-document input: today it silently takes the first document. Reject, or keep and document?
-- [ ] Duplicate keys: today kept. Reject, last-wins, or configurable?
+Taken 2026-12-21, recorded in [PARSER.md](PARSER.md#decisions): `ParseSettings` (final class); duplicate keys error by
+default; multi-document `parseYaml` errors by default (keep first / keep last as options); merge keys on by default;
+depth and alias limits 50 / 50; aliases stay shared nodes, printed back by identity; enums as strings by default;
+Node equality content-only, plus a separate exact comparison. Loop worker scope: roadmap steps 1-8 and F3, not
+merge keys and not the uncommon groups B and D.
 
 ## Derivation bugs (on `main`, kept as-is by the Hearth port)
 
 - [ ] Enums lose their value: `Color.Red` encodes as `{}`, and `{}` decodes to the first case, so `Green`
   round-trips to `Red`. `"Red"` does not decode at all ("Cannot parse ScalarNode(Red, ...)").
-  `YamlConfig.withEnumAsStrings` fixes it opt-in; decide whether that should be the default.
+  Decided: make `YamlConfig.withEnumAsStrings` the default, on the `hearth-derivation` branch.
 - [ ] Untagged sums: a case object subtype accepts any mapping, so `z: 1` decodes to the case object with no error.
   The case object's name as a scalar (`S3`) does not decode either.
 - [ ] Field order lost past 4 fields: a 6-field case class prints `f4, f3, f6, f5, f2, f1`. The parser keeps order
