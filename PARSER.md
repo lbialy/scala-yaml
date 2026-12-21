@@ -1,8 +1,10 @@
-# Parser: how it works and what is wrong with it
+# Parser: how it works, what is wrong with it, and the plan to fix it
+
+The reference document for correctness work on the loading side (reader, tokenizer, parser, composer), the `Node` model, comments and round-trip (iso) tests. Task tracking is in [TODO.md](TODO.md); this document holds the reasoning and the plan.
 
 State as of 2026-12-20, `main` at the perf-fork merge. yaml-test-suite data-2022-01-17: **247 of 402 cases pass**, 65 produce the wrong events, 54 reject valid input, 36 accept invalid input, none crash.
 
-This document records reservations about the loading side of the library: reader, tokenizer, parser, composer. Every bug listed under [Confirmed bugs](#confirmed-bugs) was reproduced on `main` with `parseYaml`; the input, the result and the result the YAML 1.2.2 spec requires are given. Items marked *(from the code)* were found by reading and not reproduced.
+Every bug listed under [Confirmed bugs](#confirmed-bugs) was reproduced on `main` with `parseYaml`; the input, the result and the result the YAML 1.2.2 spec requires are given. Items marked *(from the code)* were found by reading and not reproduced.
 
 ## Pipeline
 
@@ -159,39 +161,121 @@ Reproduced on `main` after the perf-fork merge. "Should be" is the YAML 1.2.2 re
 |---|---|---|---|
 | 16 | 20 000 nested `[` | `StackOverflowError` thrown from `parseYaml` | a `Left`, or a depth limit |
 
-## Test-suite failures by area
+## Test-suite failures, grouped by root cause
 
-Counts of non-passing cases per yaml-test-suite tag; a case has several tags. Full per-case results are in `integration-tests/target/yaml-suite-results.json` after `sbt 'integration/testOnly *OfficialTestSuiteSpec'`.
+All 155 failing cases, each in exactly one group, **in priority order**: groups for features common in real configuration files first, groups for uncommon features (B, D) last. Full per-case results are in `integration-tests/target/yaml-suite-results.json` after `sbt 'integration/testOnly *OfficialTestSuiteSpec'`.
 
-| Tag | Failing | | Tag | Failing |
-|---|---:|---|---|---:|
-| whitespace | 48 | | tag | 17 |
-| mapping | 40 | | folded | 17 |
-| scalar | 35 | | 1.3-err | 16 |
-| flow | 31 | | 1.3-mod | 13 |
-| sequence | 28 | | empty-key | 12 |
-| error | 24 | | indent | 12 |
-| explicit-key | 22 | | directive | 11 |
-| double | 18 | | header | 10 |
-| comment | 18 | | complex-key | 8 |
-| literal | 17 | | anchor | 8 |
+The grouping was made from the one-line diagnostic of each case, not by debugging each one: expect a few cases to move when someone looks closely. Priority is not execution order: E1, E2 and F1 need the reader and scanner work of the [roadmap](#roadmap) first.
 
-- **Wrongly accepted (36):** 2G84/00 2G84/01 4EJS 4H7K 4JVG 55WF 5LLU 8XDJ 9C9N 9HCY 9JBA BS4K CML9 CQ3W CVW2 DK4H DK95/01 G5U8 H7J7 HRE5 KS4U QB6E S98Z SU5Z U99R VJP3/00 W9L4 X4QW Y79Y/000 Y79Y/003 Y79Y/004 Y79Y/005 Y79Y/006 Y79Y/008 YJV2 ZXT5
-- **Wrongly rejected (54):** 27NA 2JQS 2LFX 35KP 4FJ6 57H4 5WE3 6BFJ 6LVF 6M2F 6PBE 6ZKB 7W2P 9DXL 9MMW A2M4 BEC7 C4HZ DK95/07 EHF6 FH7J FRK4 GH63 JTV5 KK5P L94M LX3P M5C3 M5DY MUS6/02–06 NHX8 NKF9 PW8X Q9WF RR7F RTP8 RZP5 S3PD S9E8 SBG9 SKE5 UKK6/00 UKK6/02 V9D5 W4TN WZ62 X38W X8DW XW4D ZWK4
-- **Wrong events (65):** see the results file.
+| Priority | Group | Cases | Status | Where the fix lives |
+|---:|---|---:|---|---|
+| 1 | **A** Empty values tagged `!!null` in the event stream | 12 | wrong events | parser (item 12, first bullet) and the composer's null handling, which relies on that tag today |
+| 2 | **E2** Block scalars: leading empty lines, chomping, indentation indicators, tabs | 20 | wrong events | scanner, block scalar scanning |
+| 3 | **E1** Line folding in quoted and plain scalars, tabs, escaped `\r\n` | 19 | wrong events | scanner, one shared folding routine (item 4) |
+| 4 | **C** `%YAML`, unknown directives, document markers around them | 13 | wrongly rejected | scanner (directives) and parser (item 11) |
+| 5 | **G** Plain scalars starting with an indicator (`::vector`, a lone `-` or `:`), indentation with anchors | 6 | mixed | scanner, plain scalars |
+| 6 | **F2** Flow-collection syntax errors | 11 | wrongly accepted | scanner/parser flow handling, end-of-stream check (item 7) |
+| 7 | **F1** Tabs as indentation, invalid whitespace | 14 | 13 wrongly accepted, 1 rejected | reader and character classes (item 1), block scalars |
+| 8 | **F3** Other invalid input: escapes, `#` without a space before it, invalid anchors or tags, `\|0` headers | 12 | wrongly accepted | spread out |
+| 9 | **B** *(uncommon)* Tags: `!` non-specific tag, verbatim `!<…>`, `%TAG`, local tags, tags on empty values in flow | 11 | mixed | parser, tag resolution |
+| 10 | **D** *(uncommon)* Explicit `?` keys, empty keys, collections as keys | 37 | mostly wrongly rejected | scanner `?` token and key table (item 5), parser key productions (item 6) |
 
-## Recommendation: rewrite the scanner, patch the rest
+Cases per group:
+
+- **A:** 4ABK 6KGN 6XDY 8KB6 9BXH C2DT CFD4 LE5A PUW8 UKK6/01 UT92 W42U
+- **E2:** 4Q9F 4QFQ 6VJK 7T8X 93WF 96NN/00 96NN/01 DWX9 F6MC JEF9/00 JEF9/01 JEF9/02 K527 K858 L24T/01 MJS9 R4YG T26H TS54 Y79Y/001
+- **E1:** 6WPF 7A4E 9TFX 9YRD DC7X DE56/01 DE56/03 DE56/04 DE56/05 EX5H G4RS HS5T NAT4 NB6Z NP9H PRH3 Q8AD T4YY TL85
+- **C:** 27NA 2LFX 6LVF 6ZKB 9DXL BEC7 MUS6/02 MUS6/03 MUS6/04 MUS6/05 MUS6/06 RTP8 W4TN
+- **G:** DBG4 HM87/00 RZP5 SKE5 SM9W/00 SM9W/01
+- **F2:** 4H7K 9C9N 9JBA CML9 CVW2 DK4H G5U8 KS4U VJP3/00 YJV2 ZXT5
+- **F1:** 4EJS 5LLU DK95/01 DK95/07 S98Z SU5Z W9L4 X4QW Y79Y/000 Y79Y/003 Y79Y/004 Y79Y/005 Y79Y/006 Y79Y/008
+- **F3:** 2G84/00 2G84/01 4JVG 55WF 8XDJ 9HCY BS4K CQ3W H7J7 HRE5 QB6E U99R
+- **B:** 52DL 57H4 7FWL 8MK2 C4HZ EHF6 FH7J M5C3 S4JQ UGM3 WZ62
+- **D:** 2JQS 2XXW 35KP 4FJ6 5WE3 6BFJ 6M2F 6PBE 7W2P 9MMW A2M4 CT4Q DFF7 FRK4 GH63 JTV5 KK5P L94M LX3P M2N8/00 M2N8/01 M5DY NHX8 NKF9 PW8X Q9WF RR7F S3PD S9E8 SBG9 UKK6/00 UKK6/02 V9D5 X38W X8DW XW4D ZWK4
+
+Until group D is done, non-scalar keys cannot round-trip: the printer writes them with `?` (bug 2) and there is no other syntax the parser reads. Document that limit.
+
+## Which YAML features matter
+
+The test suite says nothing about how often a feature is used. This is the judgement behind the group order, aimed at YAML as a configuration language (Docker Compose, Kubernetes, CI pipelines, OpenAPI):
+
+- **Common, do early:** block scalars `|` and `>` with chomping (ConfigMaps, CI scripts), multi-line quoted and plain scalars, multi-document streams (Kubernetes manifests), `%YAML 1.2` at the top of a file, comments (see [Comments](#comments)).
+- **Anchors and aliases are common, not fringe.** Compose files, GitLab CI, CircleCI and OpenAPI documents use them, usually with the **merge key** `<<: *defaults`. Anchors already mostly work (17 of 25 suite cases pass). Merge keys are not supported: they are a YAML 1.1 type, not part of the 1.2 core schema, so the suite does not test them. Add them as an opt-in feature, together with a **limit on alias expansion** (the composer has none, which leaves "billion laughs" inputs open).
+- **Uncommon, do last:** explicit `?` keys, collections as keys, empty keys (they cannot map to a Scala `Map[String, …]` anyway); `%TAG` directives, local and verbatim tags, the non-specific `!` tag; most wrongly-accepted inputs (the parser is too lenient, which rarely hurts users).
+
+## Node model: order, presentation, equality
+
+Round trips (`yaml → Node → yaml`) and comments need the `Node` model to keep more than it does today. The parsed tree already loses comments, scalar styles, flow/block style, indentation and anchor names.
+
+### Key order
+
+The parser already keeps key order: the composer builds an immutable `ListMap` (`compose/Composer.scala`, `composeMappingNode`). Order is lost when nodes are **built in code**: `MappingNode.apply(pairs*)` and the `YamlPrimitive` pair overload call `.toMap`, and so do derived encoders, both the old Mirror-based ones and the Hearth port (`YamlDerivationUtils.scala`, first lines). That is why a case class with more than four fields prints its keys in hash order.
+
+`ListMap` is the wrong structure to standardize on. In the 2.13 standard library (which Scala 3 uses too), `immutable.ListMap` lookup, insertion and removal are O(n). Building one is cheap (the perf gate passes with the composer building them), but derived decoders look up each field, so decoding a mapping of n keys into k fields is O(n·k).
+
+Plan:
+
+- Use **`VectorMap`**: insertion-ordered with effectively constant-time lookup, at some extra memory and build cost. Keep the declared field type `mappings: Map[Node, Node]`, so the public API does not change; guarantee insertion order in every constructor (`MappingNode.apply` overloads, derivation runtime, composer).
+- Measure with the perf gate (`fromStringToNode`, B/op). If `VectorMap` costs too much, store the entries as an array of pairs and build a lookup index lazily on the first `get`.
+- Do it together with position-free equality (item 10): once equality ignores positions, duplicate keys collide on insertion, so the duplicate-key policy (bug 24) has to be decided in the same change.
+
+### Presentation
+
+Store how a node was written, so the printer can write it back the same way:
+
+- **Scalar style:** plain, single-quoted, double-quoted, literal, folded; for block scalars also the chomping indicator and an explicit indentation indicator. The events already carry the style (the suite compares it); the composer drops it.
+- **Collection style:** flow or block. The events already carry it (`SequenceStart(flow = true)` since the perf-fork merge).
+- **Indentation:** per block collection, the indentation of its entries relative to the parent. For a block sequence that is a mapping value, whether it is indented (`key:⏎  - a`) or not (`key:⏎- a`): the most visible style difference in real files, and Kubernetes manifests use both. It has to be per node, not per document, because YAML lets every collection choose its own indentation. Also the content indentation of block scalars.
+- **Also needed for faithful round trips:** anchor names and aliases (today the composer resolves an alias to the anchored node, so printing duplicates the content and loses `&a` / `*a`), explicitly written tags versus resolved ones (`!!str 1` versus `"1"`), document markers `---` / `...` and directives.
+
+Design rules:
+
+1. **One optional field, not many.** Put everything above, comments included, into a single `presentation` value on each node, with a shared empty instance as the default. Nodes built in code have none, and the printer chooses as it does today. Later additions then do not change `Node`'s signatures again.
+2. **Excluded from `equals` and `hashCode`,** like positions (item 10). Equality is semantic.
+3. **Avoid an allocation per node.** Scalar styles form a small finite set (style × chomping × indentation indicator), so they can be interned; only comments and unusual indentation need their own objects. The perf gate decides.
+4. **Binary compatibility:** adding fields to the `Node` case classes changes their constructors, `copy` and `apply`. Compatibility with 0.3.3 is already broken by the perf-fork merge (`YamlEncoder.isCharNonPrintable`, `escapeSpecialCharacters`), so make **all** `Node` shape changes (ordered maps, presentation, equality) in the same release.
+
+## Comments
+
+**Today comments are not supported:** the tokenizer skips them (`skipComment()` in `reader/Tokenizer.scala`), so no token, event or `Node` field holds them.
+
+**Goal:** YAML as a configuration format, where comments carry reasons and context for the next reader (person or agent), as in Docker Compose files. Parsing to a `Node` and printing it back keeps comments. Decoding into classes drops them (there is nowhere to put them). Later, an `@comment` annotation on derived types will let encoders write comments.
+
+Design:
+
+- **Off by default.** A parser setting turns it on. No parser settings exist yet (`LoadSettings` configures decoding only), so this introduces one, e.g. a `ParseSettings` argument for `parseYaml` / `parseManyYamls`. With the setting off, the scanner skips comments exactly as today, at zero cost; the perf gate verifies that.
+- **With the setting on**, the scanner emits comment tokens, the parser emits comment events, and the composer attaches them to nodes. Four kinds, the snakeyaml-engine model:
+  1. **Block comments:** full-line comments before a node.
+  2. **Inline comments:** after a value, on the same line.
+  3. **End comments:** after the last entry of a collection or document, before it ends.
+  4. **Blank lines:** kept as the fourth kind, because in config files they matter as much as comments do.
+- **Attachment rules** (to be written down with an example and a test each): block comments and blank lines go to the following node (the key node, for a mapping entry); an inline comment goes to the node that ends on that line (the value, or the key when the value starts on the next line); end comments go to the enclosing collection or document. Edge cases to settle: a comment between `key:` and a block value on the next line, comments inside flow collections, a comment after `---`.
+- **The printer** writes comments when a node has them: block comments at the node's indentation, inline comments after the value. Keep the text after `#` exactly; decide whether the spacing before an inline `#` is kept or normalized.
+- **Derivation:** decoders ignore comments; encoders write none until `@comment` exists.
+- **The test suite does not test comment preservation.** Its event format has no comment events: the 39 cases tagged `comment` (21 pass) check that comments are *skipped* correctly. Preservation needs our own tests (below).
+
+## Iso tests
+
+Two layers:
+
+1. **Semantic:** `parse(print(parse(x))) == parse(x)` with position-free, presentation-free equality. Inputs: every valid yaml-test-suite case that passes, and the LinkML corpus used by the benchmarks. Needs only position-free equality. Catches printer/parser disagreements such as bug 2 automatically.
+2. **Faithful:** with the comment setting on, `print(parse(x)) == x` for a curated corpus written in common styles (Compose files, Kubernetes manifests, CI configs, with comments and blank lines). Plus `parse(print(parse(x)))` equal to `parse(x)` *including* presentation. Byte identity for arbitrary input is not a goal (odd spacing inside flow collections, `key:   value`, trailing spaces). Needs ordered mappings, presentation and comments.
+
+## Roadmap
 
 The parser and composer are small and mostly sound. Their problems are specific: no explicit or collection keys, no end-of-stream check, recursion, the empty-node tag. Those are each a focused change.
 
-The scanner is where the design is wrong. Items 1–5 are not bugs that can be fixed one at a time: they are missing infrastructure. An agent loop working case by case would add more special cases to the six skip helpers and five folding routines, and each fix would risk the cases that pass by accident today.
+The scanner is where the design is wrong. Items 1–5 are not bugs that can be fixed one at a time: they are missing infrastructure. An agent loop working case by case would add more special cases to the six skip helpers and five folding routines, and each fix would risk the cases that pass by accident today. So: rewrite the scanner, patch the rest.
 
-Proposed order:
-
-1. **Characters and reader.** Introduce YAML character classes (one place, spec production names), a reader with a real EOF sentinel, and CR/CRLF/LF handled in one function. Fixes bugs 4, 11, 17, 21, 23 and the lone-CR consumption bug.
-2. **Scanner rewrite**, following the spec's productions and libyaml's simple-key table: one possible simple key per flow level with the 1024 limit, a `?` token, one line-folding routine shared by all scalar styles, block scalar indentation auto-detection that looks at leading empty lines, and chomping done once. Keep Plokhotnyuk's fast paths (bulk skipping of plain-scalar runs, no intermediate collections), since the perf gate now measures against them.
-3. **Parser:** explicit key and empty key productions; node productions for keys instead of `ParseScalar`; require `StreamEnd` after the last document; keep explicit tags on empty nodes; accept `%YAML`, ignore unknown directives.
-4. **Composer:** iterative instead of recursive, or a configurable depth limit; a duplicate-key policy; catch non-`YamlError` throwables at the API boundary.
-5. **Out of scope for the parser but blocking round trips:** position-free `Node` equality (item 10) and the iso tests from the backlog, which will catch printer/parser disagreements like bug 2 automatically.
+1. **Group A**, independent of everything else: keep tags on empty nodes, emit no `!!null` for untagged ones, adjust the composer.
+2. **Characters and reader.** Introduce YAML character classes (one place, spec production names), a reader with a real EOF sentinel, and CR/CRLF/LF handled in one function. Fixes bugs 4, 11, 17, 21, 23 and the lone-CR consumption bug; the base for group F1.
+3. **Scanner rewrite**, following the spec's productions and libyaml's simple-key table: one possible simple key per flow level with the 1024 limit, one line-folding routine shared by all scalar styles, block scalar indentation auto-detection that looks at leading empty lines, chomping done once. Groups E2, E1, G, F2. Design the key table so the `?` token fits in later, but leave group D for the end. Keep Plokhotnyuk's fast paths (bulk skipping of plain-scalar runs, no intermediate collections), since the perf gate measures against them.
+4. **Parser:** require `StreamEnd` after the last document; accept `%YAML`, ignore unknown directives (group C).
+5. **Composer:** iterative instead of recursive, or a configurable depth limit; catch non-`YamlError` throwables at the API boundary.
+6. **Node model:** ordered mappings, presentation, position-free equality, duplicate-key policy, all in one release.
+7. **Semantic iso tests.**
+8. **Comments** behind the parser setting, then faithful iso tests. Later: `@comment` in derivation.
+9. **Merge keys** (opt-in) and an alias-expansion limit.
+10. **Uncommon features:** groups B and D (the `?` token, explicit, empty and collection keys, key productions in the parser), then what is left of F3.
 
 Throughout: the ratchet (`loop/ratchet.txt`) must not lose a case, and `perf/gate.sh` must pass at every step.
