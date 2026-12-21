@@ -2,6 +2,9 @@ package org.virtuslab.yaml.internal.load.compose
 
 import scala.annotation.tailrec
 import scala.collection.mutable
+import org.virtuslab.yaml.Comment
+import org.virtuslab.yaml.CommentKind
+import org.virtuslab.yaml.Comments
 import org.virtuslab.yaml.ComposerError
 import org.virtuslab.yaml.DuplicateKeys
 import org.virtuslab.yaml.ParseSettings
@@ -45,8 +48,14 @@ object ComposerImpl extends Composer {
       val maxDepth: Int,
       val maxAliases: Int,
       val duplicateKeys: DuplicateKeys,
+      val comments: Boolean,
       private[this] var aliases: java.util.HashMap[Anchor, Node] = null
   ) {
+    // own-line comments and blank lines seen and not yet given to a node (comments on only)
+    var pending: java.util.ArrayList[Held] = null
+    // no node of the current document has been started yet
+    var docFirst: Boolean = true
+
     def getAliases: java.util.HashMap[Anchor, Node] = {
       if (aliases eq null) aliases = new java.util.HashMap[Anchor, Node]
       aliases
@@ -56,18 +65,16 @@ object ComposerImpl extends Composer {
   override def fromEvents(events: List[Event], settings: ParseSettings): Either[YamlError, Node] =
     if (events eq Nil) new Left(new ComposerError("No events available"))
     else {
-      try
-        new Right(
-          composeNode(
-            new Context(
-              events,
-              settings.maxNestingDepth,
-              settings.maxAliasesForCollections,
-              settings.duplicateKeys
-            )
-          )
+      try {
+        val ctx = new Context(
+          events,
+          settings.maxNestingDepth,
+          settings.maxAliasesForCollections,
+          settings.duplicateKeys,
+          settings.comments
         )
-      catch {
+        new Right(finishDocument(ctx, composeNode(ctx)))
+      } catch {
         case err: ComposerError => new Left(err)
         case NonFatal(e)        => new Left(unexpected(e))
       }
@@ -81,7 +88,8 @@ object ComposerImpl extends Composer {
       events,
       settings.maxNestingDepth,
       settings.maxAliasesForCollections,
-      settings.duplicateKeys
+      settings.duplicateKeys,
+      settings.comments
     )
 
     @tailrec
@@ -91,12 +99,21 @@ object ComposerImpl extends Composer {
           e.kind match {
             case _: EventKind.StreamEnd.type =>
               ctx.events = tail
+              // comments after the last document are end comments of its root
+              if (ctx.comments && out.nonEmpty) {
+                val last = out.remove(out.size - 1)
+                out.addOne(attachEnd(ctx, last))
+              }
               out.toList
             case _: EventKind.StreamStart.type | _: EventKind.DocumentEnd =>
               ctx.events = tail
               go(out)
+            case k if isCommentEvent(k) =>
+              ctx.events = tail
+              hold(ctx, k)
+              go(out)
             case _ =>
-              go(out.addOne(composeNode(ctx)))
+              go(out.addOne(finishDocument(ctx, composeNode(ctx))))
           }
         case _ => out.toList
       }
@@ -126,13 +143,156 @@ object ComposerImpl extends Composer {
   private def unexpected(e: Throwable): ComposerError =
     new ComposerError(s"Unexpected error while composing: ${e.getClass.getName}: ${e.getMessage}")
 
+  // An own-line comment or a blank line waiting for the node it goes with.
+  private final class Held(val blank: Boolean, val text: String, val column: Int)
+
+  private val blankLine = new Comment(CommentKind.BlankLine, "", 0)
+
+  private def isCommentEvent(k: EventKind): Boolean =
+    k.isInstanceOf[EventKind.Comment] || (k eq EventKind.BlankLine)
+
+  private def hold(ctx: Context, k: EventKind): Unit =
+    if (ctx.comments) {
+      if (ctx.pending eq null) ctx.pending = new java.util.ArrayList[Held]
+      k match {
+        case c: EventKind.Comment => ctx.pending.add(new Held(false, c.text, c.column))
+        case _                    => ctx.pending.add(new Held(true, "", 0))
+      }
+    }
+
+  private def toComment(h: Held, kind: CommentKind): Comment =
+    if (h.blank) blankLine else new Comment(kind, h.text, h.column)
+
+  /**
+   * The block comments and blank lines for the node that starts now: everything pending, except
+   * the blank lines at the very start of a document.
+   */
+  private def takeBlock(ctx: Context): List[Comment] = {
+    val p    = ctx.pending
+    var from = 0
+    if ((p ne null) && ctx.docFirst) while (from < p.size && p.get(from).blank) from += 1
+    ctx.docFirst = false
+    if ((p eq null) || p.size <= from) {
+      if (p ne null) p.clear()
+      Nil
+    } else {
+      var out: List[Comment] = Nil
+      var i                  = p.size
+      while (i > from) {
+        i -= 1
+        out = toComment(p.get(i), CommentKind.Block) :: out
+      }
+      p.clear()
+      out
+    }
+  }
+
+  /**
+   * The end comments of a collection that closes now: the pending comments from the start up to
+   * the last one whose column is at least `threshold` (every comment when negative), with the
+   * blank lines between them. What follows stays pending for the next node; with no threshold
+   * the blank lines that follow are dropped.
+   */
+  private def takeEnd(ctx: Context, threshold: Int): List[Comment] = {
+    val p = ctx.pending
+    if ((p eq null) || p.isEmpty) Nil
+    else {
+      var last = -1
+      var i    = 0
+      var stop = false
+      while (i < p.size && !stop) {
+        val h = p.get(i)
+        if (!h.blank) {
+          if (threshold < 0 || h.column >= threshold) last = i else stop = true
+        }
+        i += 1
+      }
+      if (last < 0) {
+        if (threshold < 0) p.clear()
+        Nil
+      } else {
+        var out: List[Comment] = Nil
+        var j                  = last
+        while (j >= 0) {
+          out = toComment(p.get(j), CommentKind.End) :: out
+          j -= 1
+        }
+        p.subList(0, last + 1).clear()
+        if (threshold < 0) p.clear()
+        out
+      }
+    }
+  }
+
+  // An inline comment that comes right after the node that just ended.
+  private def takeInline(ctx: Context): Option[Comment] =
+    ctx.events match {
+      case e :: tail =>
+        e.kind match {
+          case c: EventKind.Comment if c.inline =>
+            ctx.events = tail
+            new Some(new Comment(CommentKind.Inline, c.text, c.column))
+          case _ => None
+        }
+      case _ => None
+    }
+
+  private def withComments(p: Presentation, c: Comments): Presentation =
+    if (c.isEmpty) p else p.withComments(c)
+
+  // The comments of the events up to the end of the document, given to the root as end comments.
+  private def finishDocument(ctx: Context, root: Node): Node =
+    if (!ctx.comments) root
+    else {
+      while (ctx.events.nonEmpty && isCommentEvent(ctx.events.head.kind)) {
+        hold(ctx, ctx.events.head.kind)
+        ctx.events = ctx.events.tail
+      }
+      ctx.events match {
+        case e :: _
+            if !(e.kind.isInstanceOf[EventKind.DocumentEnd] || (e.kind eq EventKind.StreamEnd)) =>
+          root
+        case _ => attachEnd(ctx, root)
+      }
+    }
+
+  private def attachEnd(ctx: Context, root: Node): Node = {
+    val end = takeEnd(ctx, -1)
+    if (end.isEmpty) root
+    else {
+      val c = root.presentation.comments
+      val p = root.presentation.withComments(c.withEnd(c.end ::: end))
+      root match {
+        case s: Node.ScalarNode   => s.copy(presentation = p)
+        case s: Node.SequenceNode => s.copy(presentation = p)
+        case m: Node.MappingNode  => m.copy(presentation = p)
+      }
+    }
+  }
+
+  // The comments of a collection that closes now. `parent` is the collection around it.
+  private def collectionComments(ctx: Context, f: Frame, parent: Frame): Comments = {
+    val flow = f.column < 0
+    if (flow) Comments(f.blockComments, takeInline(ctx), takeEnd(ctx, -1))
+    else {
+      // a sequence written at the column of its key owns only comments indented more than it
+      val indentless =
+        f.isInstanceOf[SeqFrame] && parent.isInstanceOf[MapFrame] && f.presentation.indentation
+          .contains(0)
+      Comments(Nil, None, takeEnd(ctx, if (indentless) f.column + 1 else f.column))
+    }
+  }
+
   // An open collection: the children composed so far.
   // `column` is where the entries of a block collection start (-1: flow, or unknown).
   private sealed abstract class Frame(
       val anchor: Option[Anchor],
       val presentation: Presentation,
       val column: Int
-  )
+  ) {
+    // the block comments of a flow collection, taken when it starts
+    var blockComments: List[Comment] = Nil
+  }
   private final class SeqFrame(anchor: Option[Anchor], presentation: Presentation, column: Int)
       extends Frame(anchor, presentation, column) {
     val children: mutable.ListBuffer[Node] = new mutable.ListBuffer[Node]
@@ -193,7 +353,9 @@ object ComposerImpl extends Composer {
     def rootMarks(p: Presentation, parent: Frame): Presentation =
       if (parent ne null) p
       else {
-        val explicitEnd = ctx.events match {
+        var rest = ctx.events
+        while (ctx.comments && rest.nonEmpty && isCommentEvent(rest.head.kind)) rest = rest.tail
+        val explicitEnd = rest match {
           case e :: _ =>
             e.kind match {
               case d: EventKind.DocumentEnd => d.explicit
@@ -216,8 +378,12 @@ object ComposerImpl extends Composer {
                 case Some(t) => t
                 case _       => Tag.resolveTag(s.value, new Some(s.style))
               }
-              node =
-                new Node.ScalarNode(s.value, tag, head.pos, rootMarks(scalarPresentation(s), top))
+              var sp = rootMarks(scalarPresentation(s), top)
+              // an empty node has no place of its own: the comments go on to the next node
+              if (ctx.comments && !(s.value.isEmpty && (s.style eq InternalStyle.Plain))) {
+                sp = withComments(sp, Comments(takeBlock(ctx), takeInline(ctx), Nil))
+              }
+              node = new Node.ScalarNode(s.value, tag, head.pos, sp)
               s.metadata.anchor match {
                 case Some(a) => ctx.getAliases.put(a, node)
                 case _       =>
@@ -226,13 +392,13 @@ object ComposerImpl extends Composer {
               if (stack.size >= ctx.maxDepth)
                 throw new ComposerError(NestingLimit.message(ctx.maxDepth))
               if (ss.flow) {
-                stack.push(
-                  new SeqFrame(
-                    ss.metadata.anchor,
-                    decorate(Presentation.flowCollectionPresentation, ss.metadata),
-                    -1
-                  )
+                val frame = new SeqFrame(
+                  ss.metadata.anchor,
+                  decorate(Presentation.flowCollectionPresentation, ss.metadata),
+                  -1
                 )
+                if (ctx.comments) frame.blockComments = takeBlock(ctx)
+                stack.push(frame)
               } else {
                 val (p, column) = blockPresentation(ss.metadata, head.pos, top)
                 stack.push(new SeqFrame(ss.metadata.anchor, p, column))
@@ -241,18 +407,21 @@ object ComposerImpl extends Composer {
               if (stack.size >= ctx.maxDepth)
                 throw new ComposerError(NestingLimit.message(ctx.maxDepth))
               if (ms.flow) {
-                stack.push(
-                  new MapFrame(
-                    ms.metadata.anchor,
-                    decorate(Presentation.flowCollectionPresentation, ms.metadata),
-                    -1
-                  )
+                val frame = new MapFrame(
+                  ms.metadata.anchor,
+                  decorate(Presentation.flowCollectionPresentation, ms.metadata),
+                  -1
                 )
+                if (ctx.comments) frame.blockComments = takeBlock(ctx)
+                stack.push(frame)
               } else {
                 val (p, column) = blockPresentation(ms.metadata, head.pos, top)
                 stack.push(new MapFrame(ms.metadata.anchor, p, column))
               }
             case a: EventKind.Alias =>
+              // an alias is the one shared node: it cannot carry the comments of this place, so
+              // they stay pending and go on to the next node
+              ctx.docFirst = false
               node = ctx.getAliases.get(a.id)
               if (node eq null) throw new ComposerError(s"There is no anchor for ${a.id} alias")
               // an alias to a collection can stand for a lot of nodes: bound how many there are
@@ -266,14 +435,22 @@ object ComposerImpl extends Composer {
                 }
               }
             case _: EventKind.StreamStart.type =>
-            case ds: EventKind.DocumentStart   => explicitStart = ds.explicit
+            case ds: EventKind.DocumentStart =>
+              explicitStart = ds.explicit
+              ctx.docFirst = true
+            case c: EventKind.Comment => hold(ctx, c)
+            case EventKind.BlankLine  => hold(ctx, EventKind.BlankLine)
             case _: EventKind.SequenceEnd.type if top.isInstanceOf[SeqFrame] =>
               val f = stack.pop().asInstanceOf[SeqFrame]
+              val p =
+                if (ctx.comments)
+                  withComments(f.presentation, collectionComments(ctx, f, stack.peek()))
+                else f.presentation
               node = new Node.SequenceNode(
                 f.children.result(),
                 Tag.seq,
                 f.firstChildPos,
-                rootMarks(f.presentation, stack.peek())
+                rootMarks(p, stack.peek())
               )
               if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
             case _: EventKind.MappingEnd.type
@@ -284,11 +461,15 @@ object ComposerImpl extends Composer {
                 val duplicate = f.mappings.firstDuplicate()
                 if (duplicate ne null) throw new ComposerError(duplicateKeyMessage(duplicate))
               } else f.mappings.keepLast()
+              val p =
+                if (ctx.comments)
+                  withComments(f.presentation, collectionComments(ctx, f, stack.peek()))
+                else f.presentation
               node = new Node.MappingNode(
                 f.mappings.result(),
                 Tag.map,
                 f.firstChildPos,
-                rootMarks(f.presentation, stack.peek())
+                rootMarks(p, stack.peek())
               )
               if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
             case event => throw new ComposerError(s"Expected YAML node, but found: $event")

@@ -99,7 +99,7 @@ private object Production {
  * ParseFlowPairValue            ::= mapping_value ParseFlowNode
  * 
 */
-final class ParserImpl private (in: Tokenizer, maxDepth: Int) extends Parser {
+final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean) extends Parser {
   import Production._
 
   private val productions = mutable.ArrayDeque[Production](ParseStreamStart)
@@ -119,7 +119,36 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int) extends Parser {
   // open collections, counted on the events handed out
   private var depth = 0
 
-  private def nextEvent(): Event = {
+  // comment events waiting to be handed out, and then the event they precede (comments on only)
+  private val queued = new mutable.ArrayDeque[Event]
+
+  private def nextEvent(): Event =
+    if (!comments) checkedEvent()
+    else if (queued.nonEmpty) queued.removeHead()
+    else {
+      val event = checkedEvent()
+      // the comments located before the event come first
+      val before = in.takeCommentsBefore(event.pos match {
+        case Some(range) => range.start.offset
+        case None        => Int.MaxValue
+      })
+      if (before eq Nil) event
+      else {
+        before.foreach { c =>
+          queued.append(
+            new Event(
+              if (c.blank) EventKind.BlankLine
+              else new EventKind.Comment(c.text, c.inline, c.column),
+              None
+            )
+          )
+        }
+        queued.append(event)
+        queued.removeHead()
+      }
+    }
+
+  private def checkedEvent(): Event = {
     val event = getNextEventImpl()
     event.kind match {
       case _: EventKind.SequenceStart | _: EventKind.MappingStart =>
@@ -139,7 +168,7 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int) extends Parser {
   def getEvents(): Either[YamlError, List[Event]] =
     try {
       val events = new mutable.ListBuffer[Event]
-      while (productions.length > 0) events.append(nextEvent())
+      while (productions.length > 0 || queued.nonEmpty) events.append(nextEvent())
       new Right(events.toList)
     } catch {
       case err: YamlError => new Left(err)
@@ -149,7 +178,7 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int) extends Parser {
   override def getNextEvent(): Either[YamlError, Event] =
     try
       new Right({
-        if (productions.length > 0) nextEvent()
+        if (productions.length > 0 || queued.nonEmpty) nextEvent()
         else Event.streamEnd
       })
     catch {
@@ -525,7 +554,8 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int) extends Parser {
 }
 
 object ParserImpl {
-  def apply(in: Tokenizer): ParserImpl = new ParserImpl(in, ParseSettings.default.maxNestingDepth)
+  def apply(in: Tokenizer): ParserImpl =
+    new ParserImpl(in, ParseSettings.default.maxNestingDepth, false)
   def apply(in: Tokenizer, settings: ParseSettings): ParserImpl =
-    new ParserImpl(in, settings.maxNestingDepth)
+    new ParserImpl(in, settings.maxNestingDepth, settings.comments)
 }

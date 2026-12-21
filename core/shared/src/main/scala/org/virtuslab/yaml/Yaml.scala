@@ -19,7 +19,7 @@ package object yaml {
   ): Either[YamlError, Node] =
     for {
       parsed <- {
-        val parser = ParserImpl(Tokenizer.make(str), parseSettings)
+        val parser = ParserImpl(Tokenizer.make(str, parseSettings.comments), parseSettings)
         parser.getEvents().map(events => (events, parser.documentCount))
       }
       node <- composeOne(parsed._1, parsed._2, parseSettings)
@@ -57,7 +57,7 @@ package object yaml {
   ): Either[YamlError, List[Node]] =
     for {
       events <- {
-        val parser = ParserImpl(Tokenizer.make(str), parseSettings)
+        val parser = ParserImpl(Tokenizer.make(str, parseSettings.comments), parseSettings)
         parser.getEvents()
       }
       nodes <- ComposerImpl.multipleFromEvents(events, parseSettings)

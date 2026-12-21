@@ -45,6 +45,16 @@ object EventKind {
   ) extends EventKind
   case object SequenceEnd extends EventKind
 
+  /**
+   * Only with comments on. A comment before the event that follows it: `text` is what follows
+   * the `#`, `inline` says that something precedes the `#` on its line, `column` is the column
+   * of the `#`.
+   */
+  case class Comment(text: String, inline: Boolean, column: Int) extends EventKind
+
+  /** Only with comments on: a line with nothing on it, between two events. */
+  case object BlankLine extends EventKind
+
   /** `flow` is true for `{ ... }` and for a single pair inside a flow sequence (`[ a: b ]`). */
   case class MappingStart(
       metadata: NodeEventMetadata = NodeEventMetadata.empty,

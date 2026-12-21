@@ -25,12 +25,14 @@ package org.virtuslab.yaml
  * | `duplicateKeys`     | [[DuplicateKeys.Error]]  | [[DuplicateKeys.KeepLast]]         |
  * | `multipleDocuments` | [[MultipleDocuments.Error]] | `KeepFirst`, `KeepLast`        |
  * | `maxAliasesForCollections` | 50 (as snakeyaml) | any limit from 0 up             |
+ * | `comments`          | off                    | on (comments and blank lines are kept in `Presentation.comments`) |
  */
 final class ParseSettings private (
     val maxNestingDepth: Int,
     val duplicateKeys: DuplicateKeys,
     val multipleDocuments: MultipleDocuments,
-    val maxAliasesForCollections: Int
+    val maxAliasesForCollections: Int,
+    val comments: Boolean
 ) {
 
   /**
@@ -73,19 +75,34 @@ final class ParseSettings private (
     copy(maxAliasesForCollections = max)
   }
 
+  /**
+   * Keep comments and blank lines: with `true` the nodes carry them in
+   * [[Presentation.comments]] (block comments and blank lines before a node, an inline comment
+   * after it, end comments of a collection or document). With `false` (the default) comments are
+   * skipped, which costs nothing. The attachment rules are documented in PARSER.md.
+   */
+  def withComments(on: Boolean): ParseSettings = copy(comments = on)
+
   private def copy(
       maxNestingDepth: Int = maxNestingDepth,
       duplicateKeys: DuplicateKeys = duplicateKeys,
       multipleDocuments: MultipleDocuments = multipleDocuments,
-      maxAliasesForCollections: Int = maxAliasesForCollections
+      maxAliasesForCollections: Int = maxAliasesForCollections,
+      comments: Boolean = comments
   ): ParseSettings =
-    new ParseSettings(maxNestingDepth, duplicateKeys, multipleDocuments, maxAliasesForCollections)
+    new ParseSettings(
+      maxNestingDepth,
+      duplicateKeys,
+      multipleDocuments,
+      maxAliasesForCollections,
+      comments
+    )
 
   override def equals(other: Any): Boolean = other match {
     case that: ParseSettings =>
       maxNestingDepth == that.maxNestingDepth && duplicateKeys == that.duplicateKeys &&
       multipleDocuments == that.multipleDocuments &&
-      maxAliasesForCollections == that.maxAliasesForCollections
+      maxAliasesForCollections == that.maxAliasesForCollections && comments == that.comments
     case _ => false
   }
 
@@ -93,12 +110,14 @@ final class ParseSettings private (
     Int.box(maxNestingDepth),
     duplicateKeys,
     multipleDocuments,
-    Int.box(maxAliasesForCollections)
+    Int.box(maxAliasesForCollections),
+    Boolean.box(comments)
   )
 
   override def toString: String =
     s"ParseSettings(maxNestingDepth = $maxNestingDepth, duplicateKeys = $duplicateKeys, " +
-      s"multipleDocuments = $multipleDocuments, maxAliasesForCollections = $maxAliasesForCollections)"
+      s"multipleDocuments = $multipleDocuments, maxAliasesForCollections = $maxAliasesForCollections, " +
+      s"comments = $comments)"
 }
 
 /** What to do with a mapping that has the same key twice; see [[ParseSettings.withDuplicateKeys]]. */
@@ -137,6 +156,7 @@ object ParseSettings {
       maxNestingDepth = 50,
       duplicateKeys = DuplicateKeys.Error,
       multipleDocuments = MultipleDocuments.Error,
-      maxAliasesForCollections = 50
+      maxAliasesForCollections = 50,
+      comments = false
     )
 }

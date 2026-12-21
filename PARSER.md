@@ -237,22 +237,36 @@ Design rules:
 
 ## Comments
 
-**Today comments are not supported:** the tokenizer skips them (`skipComment()` in `reader/Tokenizer.scala`), so no token, event or `Node` field holds them.
+**Status:** parsing with comments is implemented (`ParseSettings.withComments(true)`, off by default). Printing them back and the faithful iso tests are the next step (see [Roadmap](#roadmap)).
 
 **Goal:** YAML as a configuration format, where comments carry reasons and context for the next reader (person or agent), as in Docker Compose files. Parsing to a `Node` and printing it back keeps comments. Decoding into classes drops them (there is nowhere to put them). Later, an `@comment` annotation on derived types will let encoders write comments.
 
-Design:
+### How it works
 
-- **Off by default.** A parser setting turns it on. No parser settings exist yet (`LoadSettings` configures decoding only), so this introduces one, e.g. a `ParseSettings` argument for `parseYaml` / `parseManyYamls`. With the setting off, the scanner skips comments exactly as today, at zero cost; the perf gate verifies that.
-- **With the setting on**, the scanner emits comment tokens, the parser emits comment events, and the composer attaches them to nodes. Four kinds, the snakeyaml-engine model:
-  1. **Block comments:** full-line comments before a node.
-  2. **Inline comments:** after a value, on the same line.
-  3. **End comments:** after the last entry of a collection or document, before it ends.
-  4. **Blank lines:** kept as the fourth kind, because in config files they matter as much as comments do.
-- **Attachment rules** (to be written down with an example and a test each): block comments and blank lines go to the following node (the key node, for a mapping entry); an inline comment goes to the node that ends on that line (the value, or the key when the value starts on the next line); end comments go to the enclosing collection or document. Edge cases to settle: a comment between `key:` and a block value on the next line, comments inside flow collections, a comment after `---`.
-- **The printer** writes comments when a node has them: block comments at the node's indentation, inline comments after the value. Keep the text after `#` exactly; decide whether the spacing before an inline `#` is kept or normalized.
+- **Off by default.** With the setting off the scanner skips comments exactly as before: the only cost is a test of one boolean where a comment or a line break is skipped (the perf gate verifies that it is not measurable).
+- **Scanner.** With the setting on, `skipUntilNextToken`, a block scalar header, a directive line, and the end of a plain or block scalar record every comment and every blank line in a side queue (`CommentRecord`: offset, line, column, text, whether it is inline). The token stream is unchanged, so the simple-key table and the grammar do not see comments. A comment is *inline* when something precedes it on its line **and** the last scalar, alias or flow collection ended on that line; anything else (`- # c`, `--- # c`, an own-line comment) is not.
+- **Parser.** Before it hands out an event it takes the queued comments located before that event and hands them out first, as `EventKind.Comment(text, inline, column)` and `EventKind.BlankLine`. Comment events are the only new events, and exist only with the setting on.
+- **Composer.** Keeps the own-line comments and blank lines of the events seen so far as *pending*, gives them to the next node, takes an inline comment that directly follows a node, and gives the rest to the collection or document that closes. The result is in `node.presentation.comments`: `Comments(block, inline, end)`, a list of `Comment(kind, text, column)` where `kind` is `Block`, `Inline`, `End` or `BlankLine` (the four kinds of the snakeyaml-engine model). `text` is what follows the `#`, exactly; `column` is the column of the `#`. Equality ignores comments; `sameAs` compares them.
+
+### Attachment rules
+
+Each rule has a test in `CommentSuite` (the test name starts with the rule number). In the examples `⏎` is a line break.
+
+1. **Block comments and blank lines go to the following node.** For a mapping entry that is the key. Before the first entry of a block collection they go to the first key or the first element, never to the collection itself (a block collection has no line of its own); a flow collection that starts on its own line takes them itself.
+   `# about a⏎a: 1` gives the key `a` a block comment `" about a"`; `k:⏎  # c⏎  [x, y]` gives the flow sequence the comment.
+2. **An inline comment goes to the node that ends on its line**: the value in `a: 1 # c`; the key when the value starts on the next line (`a: # c⏎  b: 1`: the comment belongs to `a`, so a printer can write `a: # c` back); a flow collection after its closing bracket; an element of a flow collection after it (`[a, # c`); a block scalar after its header (`a: |  # c`); in a block collection, the last entry of its last line. An inline comment with no node on its line (`- # c`, `--- # c`, `%YAML 1.2 # c`) is a block comment of the next node. A comment after `a:` with no value (`a: # c⏎# d⏎b: 1`) is inline on `a`; the empty value takes nothing, so `# d` goes to `b`. The column of the `#` keeps the spacing before an inline comment.
+3. **End comments go to the enclosing collection.** A block collection takes the own-line comments after its last entry from the start of the pending ones, while their column is at least the column of its entries (`a:⏎  b: 1⏎  # end of a's mapping⏎# about c⏎c: 2`: the first belongs to the mapping of `a`, the second, dedented, is a block comment of `c`). A sequence written at the column of its key (`key:⏎- a⏎# about next⏎next: 1`) owns only comments indented *more* than its dashes, so `# about next` goes to `next`. A flow collection takes everything before its closing bracket. A document takes the comments after its root as end comments of the root node (also for a scalar root).
+4. **Blank lines** (a line with nothing, or white space only, between nodes) are kept, in order, as `BlankLine` items among the block or end comments around them. Blank lines at the start and at the end of a document are dropped. Blank lines inside a quoted or plain scalar are part of its value, and so are those after a block scalar with `+` (keep); after a block scalar with clip or strip they are blank lines of the next node.
+5. **Documents and edge cases.** A comment after `---`, comments before `---`, and comments between `%` directives and the first node go to the first node of the document. Comments before the `---` of the next document end the previous one (they are end comments of its root); comments after a `...` start the next document; comments after the last `...` are end comments of the last document. In `a:⏎  # between⏎  b: 1` the comment is a block comment of the first key of the nested mapping. In a flow collection each element follows the same rules: own line before it is a block comment, after it inline, before the closing bracket an end comment.
+6. **Aliases do not carry comments.** An alias is the one shared node, so an occurrence cannot have comments of its own: the comments around an alias stay pending and go to the next node (or become end comments of the enclosing collection) rather than being lost.
+
+A stream that has no node (only comments and blank lines) has nowhere to keep them: `parseManyYamls` returns no document and the comments are dropped (`CommentRobustnessSuite` lists the three suite cases).
+
+### Still to do
+
+- **The printer** writes comments when a node has them: block comments at the node's indentation, inline comments after the value with the spacing the column says, end comments after the last entry (roadmap step 8, second half).
 - **Derivation:** decoders ignore comments; encoders write none until `@comment` exists.
-- **The test suite does not test comment preservation.** Its event format has no comment events: the 39 cases tagged `comment` (21 pass) check that comments are *skipped* correctly. Preservation needs our own tests (below).
+- **The test suite does not test comment preservation.** Its event format has no comment events: the 39 cases tagged `comment` (21 pass) check that comments are *skipped* correctly, and the runner uses the default (off). Preservation is tested in `CommentSuite` and `CommentRobustnessSuite` (comments on gives the same nodes as comments off for every suite case the parser passes and for the LinkML corpus, and no comment is lost).
 
 ## Iso tests
 

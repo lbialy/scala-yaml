@@ -26,15 +26,92 @@ trait Tokenizer {
    */
   def peekTokenUnsafe(): Token
   def popToken(): Token
+
+  /**
+   * The comments and blank lines the scanner has passed that are located before `offset`, in
+   * source order, removed from the queue. Always empty unless the tokenizer keeps comments.
+   */
+  def takeCommentsBefore(offset: Int): List[CommentRecord] = Nil
 }
 
 object Tokenizer {
-  def make(str: String): Tokenizer = new StringTokenizer(str)
+  def make(str: String): Tokenizer = new StringTokenizer(str, false)
+
+  /** With `comments`, the tokenizer records the comments and blank lines it skips. */
+  def make(str: String, comments: Boolean): Tokenizer = new StringTokenizer(str, comments)
 }
 
-private final class StringTokenizer(str: String) extends Tokenizer {
+private final class StringTokenizer(str: String, comments: Boolean) extends Tokenizer {
   private val in  = new StringReader(str)
   private val ctx = new TokenizerContext(in)
+
+  // the comments and blank lines skipped so far (comments on only), in source order
+  private val recorded = new java.util.ArrayDeque[CommentRecord]
+
+  override def takeCommentsBefore(offset: Int): List[CommentRecord] = {
+    var out: List[CommentRecord] = Nil
+    while (!recorded.isEmpty && recorded.peekFirst().offset < offset) out ::= recorded.pollFirst()
+    out.reverse
+  }
+
+  // nothing but white space between the start of the line and the cursor
+  private def onlyWhiteBefore(): Boolean = {
+    var n = 1
+    var c = in.peekBack(n)
+    while (c != EOF && !Chars.isBreak(c)) {
+      if (!Chars.isWhite(c)) return false
+      n += 1
+      c = in.peekBack(n)
+    }
+    true
+  }
+
+  // the cursor is on a `#`
+  private def recordComment(): Unit = {
+    val sb = new java.lang.StringBuilder
+    var k  = 1
+    var c  = in.peek(k)
+    while (c != EOF && !Chars.isBreak(c)) {
+      sb.append(c.toChar)
+      k += 1
+      c = in.peek(k)
+    }
+    recorded.addLast(
+      new CommentRecord(
+        in.offset,
+        in.line,
+        in.column,
+        false,
+        in.line == lastNodeEndLine && !onlyWhiteBefore(),
+        sb.toString
+      )
+    )
+  }
+
+  // The blank lines among the characters from `from` (a line break, the end of the line of a
+  // plain scalar that has just ended) up to the cursor, which the scalar scanner has passed over.
+  private def recordConsumedBlankLines(from: Int, firstLine: Int): Unit = {
+    val to        = in.offset
+    var i         = from
+    var line      = firstLine
+    var onlyWhite = false // the first line is the scalar's own
+    while (i < to) {
+      val ch = str.charAt(i)
+      if (ch == '\n' || ch == '\r') {
+        if (ch == '\r' && i + 1 < to && str.charAt(i + 1) == '\n') i += 1
+        if (onlyWhite) recorded.addLast(new CommentRecord(i, line, 0, true, false, ""))
+        line += 1
+        onlyWhite = true
+      } else if (ch != ' ' && ch != '\t') onlyWhite = false
+      i += 1
+    }
+  }
+
+  // the cursor is on a line break: record it when its line holds nothing
+  private def recordBlankLine(): Unit =
+    if (onlyWhiteBefore()) {
+      recorded.addLast(new CommentRecord(in.offset, in.line, 0, true, false, ""))
+    }
 
   private var documentStartLine = -1
 
@@ -72,6 +149,30 @@ private final class StringTokenizer(str: String) extends Tokenizer {
   }
 
   private def appendNextTokens(queue: mutable.ArrayDeque[Token]): Unit = {
+    scanTokens(queue)
+    if (comments && queue.nonEmpty) noteNodeEnd(queue.last)
+  }
+
+  // the line on which the last scalar, alias or flow collection ended (comments on only): a
+  // comment on that line, after it, is an inline comment of that node
+  private var lastNodeEndLine = -1
+
+  private def noteNodeEnd(token: Token): Unit =
+    token.kind match {
+      case _: Scalar | _: Alias | FlowSequenceEnd | FlowMappingEnd =>
+        // a scalar that went on to the next line has consumed its line break: not part of it
+        var l = in.line
+        var k = 1
+        while (l > 0 && Chars.isBreak(in.peekBack(k))) {
+          val c = in.peekBack(k)
+          if (c == '\n' || (c == '\r' && (k == 1 || in.peekBack(k - 1) != '\n'))) l -= 1
+          k += 1
+        }
+        lastNodeEndLine = l
+      case _ =>
+    }
+
+  private def scanTokens(queue: mutable.ArrayDeque[Token]): Unit = {
     skipUntilNextToken()
     ctx.dropStaleSimpleKeys()
     val closedBlockTokens = ctx.checkIndents(in.column)
@@ -428,6 +529,8 @@ private final class StringTokenizer(str: String) extends Tokenizer {
 
           @tailrec
           def readLines(sb: java.lang.StringBuilder): String = {
+            val breakAt   = in.offset
+            val breakLine = in.line
             foldFlowBreak(sb, 0, escaped = false, commentEnds = true)
             // a comment, a document marker or less indentation ends the scalar
             if (in.column > ctx.indent && !in.isEnd && in.peek() != '#') {
@@ -436,7 +539,11 @@ private final class StringTokenizer(str: String) extends Tokenizer {
               sb.append(str, from, in.offset)
               if (in.isNewline) readLines(sb)
               else sb.toString
-            } else sb.toString
+            } else {
+              // the empty lines after the scalar were passed over to see whether it goes on
+              if (comments) recordConsumedBlankLines(breakAt, breakLine)
+              sb.toString
+            }
           }
 
           def readScalar(): String = {
@@ -538,6 +645,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
           "A comment must be separated from the block scalar header"
         )
       }
+      if (comments) recordComment()
       skipComment()
     } else if (c != EOF && !in.isNewline) {
       throw ScannerError.from(in.range, "Unexpected character after the block scalar header")
@@ -573,6 +681,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
     while (!in.isEnd && !in.isNewline) {
       val c = in.peek()
       if (c == '#' && Chars.isWhite(in.peekBack(1))) {
+        if (comments) recordComment()
         while (!in.isEnd && !in.isNewline) in.skipCharacter()
       } else sb.append(in.read())
     }
@@ -613,6 +722,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
       c = in.peek()
       if (c == '#') {
         checkCommentSeparated()
+        if (comments) recordComment()
         skipComment()
         c = in.peek()
       }
@@ -620,6 +730,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
     }) {
       if (c == '\t') checkTabIndent(allowComment = true)
       else if (Chars.isBreak(c)) {
+        if (comments) recordBlankLine()
         ctx.allowKeys()
         passedBreak = true
       }
@@ -674,9 +785,11 @@ private final class StringTokenizer(str: String) extends Tokenizer {
       case Some(m) => Math.max(parentIndent, 0) + m
       case _       => -1 // detected from the first line that is not empty
     }
-    val len            = str.length
-    val sb             = new java.lang.StringBuilder
-    var emptyLines     = 0     // empty lines since the last line with content
+    val len = str.length
+    val sb  = new java.lang.StringBuilder
+    // the empty lines since the last line with content, as blank lines of the next node (comments on)
+    var trailingBlank: List[CommentRecord] = Nil
+    var emptyLines                         = 0 // empty lines since the last line with content
     var maxEmptySpaces = 0     // widest of the empty lines before the first line with content
     var hasContent     = false // there is a line with content
     var moreIndented   = false // the last line with content started with white space
@@ -707,6 +820,9 @@ private final class StringTokenizer(str: String) extends Tokenizer {
           if (indent < 0 || blank && spaces <= indent) { // an empty line
             if (indent < 0) maxEmptySpaces = Math.max(maxEmptySpaces, spaces)
             emptyLines += 1
+            if (comments) {
+              trailingBlank ::= new CommentRecord(in.offset, in.line, 0, true, false, "")
+            }
             skipLine()
           } else if (spaces < indent) done = true // indented less: the scalar has ended
           else {
@@ -736,6 +852,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             hasContent = true
             moreIndented = startsWhite
             emptyLines = 0
+            trailingBlank = Nil
             in.skipInLine(end - from)
             if (in.isNewline) {
               in.skipCharacter()
@@ -759,6 +876,8 @@ private final class StringTokenizer(str: String) extends Tokenizer {
       case Clip  => if (hasContent && finalBreak) sb.append('\n')
       case Strip =>
     }
+    // with `keep` the empty lines after the scalar are part of its value
+    if (comments && (chompingIndicator ne Keep)) trailingBlank.reverse.foreach(recorded.addLast(_))
     ctx.allowKeys() // the scalar consumed its last line break
     val header = (chompingIndicator match {
       case Clip  => 0
