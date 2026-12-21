@@ -2,21 +2,20 @@
 
 Remaining work on the fork. Background on the parser is in [PARSER.md](PARSER.md).
 
-## Hearth derivation (branch `hearth-derivation`)
+## Hearth derivation (merged into `main` on 2026-12-21)
 
-- [ ] Review `origin/hearth-derivation` (7 commits, ~131 files) and rerun the CI matrix locally:
-  `sbt scalafmtCheckAll +core/test +coreJS/test +coreNative/test` plus MiMa.
-- [ ] Merge into `main`, push.
+- [x] Reviewed, enums written as names by default, merged (`c1703db5`). Parsing perf vs the pre-merge `main`: events
+  unchanged, `fromStringToNode` 3-4% slower and up to +1.4% B/op on two files, within the gate's thresholds.
 - [ ] Bump Hearth to 0.4.7 when released: one line, `hearthVersion` in `project/Deps.scala`, and drop the
   Sonatype snapshots resolver from `build.sbt`. First check that 0.4.7 has the snapshot-only APIs listed in the
   report (`Enum.Cases`, `Method#visibilityString`, `Annotations.parse`, `Type#isProperType`,
   `SummoningResult#candidateMacroFailure`, `Data#asFiniteDuration`, `Expr.summonImplicitWith`).
 - [ ] Ask Hearth whether `Expr.summonImplicitIgnoring` can work on Scala 3.3. The port works around it in
   `internal/derivation/commons/UserInstances.scala` (`summonExprIgnoringCompat`).
-- Decisions already taken: automatic nested derivation by default; Scala 2.13 sums tried in name order; Hearth
-  a normal dependency of core (Scala.js users need sbt-scalajs 1.23+); new entry point named `derive`.
-- Full report: `~/.swarm/fetched/scala-yaml-hearth/outbox/REPORT.md`. Box `scala-yaml-hearth` is suspended
-  (`swarm resume` / `swarm destroy`).
+- [ ] API cleanups before the first release (not decided): overlapping entry points (`derived`/`derive`,
+  `encode`/`decode`, `toYamlString`/`fromYamlString`, `syntax`), public `policy`/`debug`/`AllowDerivation`,
+  `YamlConfig` as a case class with a hidden `private var`.
+- Report: `~/.swarm/fetched/scala-yaml-hearth/outbox/REPORT.md`. Box `scala-yaml-hearth` is suspended.
 
 ## Parser correctness, Node model, comments, iso tests
 
@@ -24,8 +23,8 @@ Plan, reasoning and the grouped list of all 155 failing suite cases: [PARSER.md]
 (yaml-test-suite data-2022-01-17, 402 cases): 247 pass, 65 events-differ, 54 wrongly-rejected, 36 wrongly-accepted,
 0 crash. Ratchet: `loop/ratchet.txt`; perf gate: `perf/gate.sh --profile gate`.
 
-- [ ] Suite tooling: group file (`loop/buckets.tsv`, case id → group) and a runner flag to run one group.
-  Touches `integration-tests/` (protected): done by a human, with a baseline move and a gate run.
+- [x] Suite tooling: `loop/groups.tsv` and `-Dyaml-suite.group`.
+- Loop worker: GitHub issues #1-#18 (labels `loop:*`), branch `loop`; `compose/` allowed in #1, #9, #11, #12, #14, #16.
 - [ ] 1. Group A: empty values tagged `!!null` (12 cases).
 - [ ] 2. Characters and reader: lone CR, NUL truncation, `\u3000` as a separator, tabs as indentation (base for F1).
 - [ ] 3. Scanner rewrite: groups E2 (block scalars), E1 (folding), G, F2; trailing garbage like `[a] ]`, 1024+ char
@@ -56,9 +55,9 @@ merge keys and not the uncommon groups B and D.
 
 ## Derivation bugs (on `main`, kept as-is by the Hearth port)
 
-- [ ] Enums lose their value: `Color.Red` encodes as `{}`, and `{}` decodes to the first case, so `Green`
+- [x] Enums lose their value: `Color.Red` encodes as `{}`, and `{}` decodes to the first case, so `Green`
   round-trips to `Red`. `"Red"` does not decode at all ("Cannot parse ScalarNode(Red, ...)").
-  Decided: make `YamlConfig.withEnumAsStrings` the default, on the `hearth-derivation` branch.
+  Fixed: enums are written as their names by default (`withoutEnumAsStrings` restores the old encoding).
 - [ ] Untagged sums: a case object subtype accepts any mapping, so `z: 1` decodes to the case object with no error.
   The case object's name as a scalar (`S3`) does not decode either.
 - [ ] Field order lost past 4 fields: a 6-field case class prints `f4, f3, f6, f5, f2, f1`. The parser keeps order
