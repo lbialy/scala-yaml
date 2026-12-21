@@ -260,9 +260,9 @@ private final class StringTokenizer(str: String) extends Tokenizer {
               case '\n' | '\r' =>
                 in.skipCharacter() // skip '\'
                 in.skipCharacter() // skip the line break
-                checkTabIndent(allowComment = false)
                 var done = false
                 while (!done) {
+                  if (in.peek() == '\t') checkTabIndent(allowComment = false)
                   if (in.isWhite || in.isNewline) in.skipCharacter()
                   else done = true
                 }
@@ -293,15 +293,14 @@ private final class StringTokenizer(str: String) extends Tokenizer {
           case c =>
             if (in.isNewline) {
               in.skipCharacter()
-              checkTabIndent(allowComment = false)
               var emptyLines = 0
               var continue   = true
               while (continue) {
+                if (in.peek() == '\t') checkTabIndent(allowComment = false)
                 if (in.isWhite) in.skipCharacter()
                 else if (in.isNewline) {
                   emptyLines += 1
                   in.skipCharacter()
-                  checkTabIndent(allowComment = false)
                 } else continue = false
               }
               checkNoDocumentMarkerInQuotedScalar()
@@ -346,15 +345,14 @@ private final class StringTokenizer(str: String) extends Tokenizer {
           case c =>
             if (in.isNewline) {
               in.skipCharacter()
-              checkTabIndent(allowComment = false)
               var emptyLines = 0
               var continue   = true
               while (continue) {
+                if (in.peek() == '\t') checkTabIndent(allowComment = false)
                 if (in.isWhite) in.skipCharacter()
                 else if (in.isNewline) {
                   emptyLines += 1
                   in.skipCharacter()
-                  checkTabIndent(allowComment = false)
                 } else continue = false
               }
               checkNoDocumentMarkerInQuotedScalar()
@@ -765,7 +763,6 @@ private final class StringTokenizer(str: String) extends Tokenizer {
   }
 
   def skipUntilNextToken(): Unit = {
-    if (in.column == 0) checkTabIndent(allowComment = true)
     var c = 0
     while ({
       c = in.peek()
@@ -776,10 +773,9 @@ private final class StringTokenizer(str: String) extends Tokenizer {
       }
       Chars.isWhite(c) || Chars.isBreak(c)
     }) {
-      val isBreak = Chars.isBreak(c)
-      if (isBreak) ctx.isPlainKeyAllowed = true
+      if (c == '\t') checkTabIndent(allowComment = true)
+      else if (Chars.isBreak(c)) ctx.isPlainKeyAllowed = true
       in.skipCharacter()
-      if (isBreak) checkTabIndent(allowComment = true)
     }
   }
 
@@ -835,7 +831,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
 
   /** A comment must start the line or follow s-white. */
   private def checkCommentSeparated(): Unit = {
-    val before = in.peek(-1)
+    val before = in.peekBack(1)
     if (before != EOF && !Chars.isWhite(before) && !Chars.isBreak(before)) {
       throw ScannerError.from(
         in.range,
@@ -845,19 +841,23 @@ private final class StringTokenizer(str: String) extends Tokenizer {
   }
 
   /**
-   * The cursor is at the start of a line. Indentation is made of spaces only: a tab in it is an
-   * error when content follows and the spaces before it do not already reach past the enclosing
-   * block indentation. Blank lines (and, when allowed, comment lines) may hold tabs.
+   * The cursor is on a tab. Indentation is made of spaces only: when the tab is in the
+   * indentation of its line, content follows it, and the spaces before it do not already reach
+   * past the enclosing block indentation, that is an error. Blank lines (and, when allowed,
+   * comment lines) may hold tabs.
    */
   private def checkTabIndent(allowComment: Boolean): Unit = {
-    var spaces = 0
-    while (in.peek(spaces) == ' ') spaces += 1
-    if (in.peek(spaces) == '\t' && spaces <= ctx.indent) {
-      var k = spaces
-      while (Chars.isWhite(in.peek(k))) k += 1
-      val c = in.peek(k)
-      if (!(c == EOF || Chars.isBreak(c) || allowComment && c == '#')) {
-        throw ScannerError.from(in.range, "Tabs are not allowed as indentation")
+    val spaces = in.column
+    if (spaces <= ctx.indent) {
+      var i = 1
+      while (i <= spaces && in.peekBack(i) == ' ') i += 1
+      if (i > spaces) {
+        var k = 0
+        while (Chars.isWhite(in.peek(k))) k += 1
+        val c = in.peek(k)
+        if (!(c == EOF || Chars.isBreak(c) || allowComment && c == '#')) {
+          throw ScannerError.from(in.range, "Tabs are not allowed as indentation")
+        }
       }
     }
   }

@@ -17,6 +17,9 @@ trait Reader {
     */
   def peek(n: Int = 0): Int
 
+  /** The character `n` positions before the cursor, or [[Reader.EOF]] before the start. */
+  def peekBack(n: Int): Int
+
   def line: Int
   def column: Int
   def offset: Int
@@ -43,7 +46,7 @@ trait Reader {
   final def isNextBlankOrEnd: Boolean = Chars.isBlankOrEnd(peek(1))
 
   final def isEnd: Boolean     = peek(0) == Reader.EOF
-  final def isNewline: Boolean = breakLength(0) > 0
+  final def isNewline: Boolean = Chars.isBreak(peek(0))
 
   /** The line break at the cursor is directly followed by another line break (an empty line). */
   final def isNextNewline: Boolean = {
@@ -69,7 +72,13 @@ private[yaml] class StringReader(in: String) extends Reader {
 
   override def peek(n: Int = 0): Int = {
     val i = offset + n
-    if (i >= 0 && i < len) in.charAt(i)
+    if (i < len) in.charAt(i)
+    else Chars.EOF
+  }
+
+  override def peekBack(n: Int): Int = {
+    val i = offset - n
+    if (i >= 0) in.charAt(i)
     else Chars.EOF
   }
 
@@ -105,7 +114,11 @@ private[yaml] class StringReader(in: String) extends Reader {
     var i = offset
     val c = in.charAt(i)
     i += 1
-    if (c == '\n') {
+    if (c >= ' ' && c < '\u007f' || c == '\t') {
+      column += 1
+      offset = i
+      c
+    } else if (c == '\n') {
       column = 0
       line += 1
       offset = i
@@ -117,7 +130,7 @@ private[yaml] class StringReader(in: String) extends Reader {
       offset = i
       '\n'
     } else {
-      if (c < ' ' && c != '\t' || c >= '\u007f' && !Chars.isPrintable(c)) {
+      if (!Chars.isPrintable(c)) {
         throw ScannerError.from(
           range,
           s"The character U+${"%04X".format(c.toInt)} is not printable"

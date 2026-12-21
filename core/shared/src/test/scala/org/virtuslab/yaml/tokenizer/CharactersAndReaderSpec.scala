@@ -141,7 +141,7 @@ class CharactersAndReaderSpec extends BaseYamlSuite {
     assertEquals(reader.peek(0), 'a'.toInt)
     assertEquals(reader.peek(1), 0)
     assertEquals(reader.peek(2), Reader.EOF)
-    assertEquals(reader.peek(-1), Reader.EOF)
+    assertEquals(reader.peekBack(1), Reader.EOF)
     assert(!reader.isEnd)
     reader.skipCharacter()
     assert(scala.util.Try(reader.skipCharacter()).isFailure) // NUL is not printable
