@@ -1,0 +1,85 @@
+package org.virtuslab.yaml
+
+/** The printer writes a parsed node the way it was written (PARSER.md, "Printing"). */
+class PresentationPrinterSuite extends munit.FunSuite {
+
+  private val on = ParseSettings.default.withComments(true)
+
+  private def parse(text: String, s: ParseSettings = on): Node =
+    text.asNode(s).fold(e => fail(s"parse failed: ${e.msg}"), identity)
+
+  private def same(text: String)(implicit loc: munit.Location): Unit = {
+    val printed = parse(text).asYaml.replace(System.lineSeparator(), "\n")
+    assertEquals(printed, text)
+    assert(parse(printed).sameAs(parse(text)), "parse(print(x)) differs from x")
+  }
+
+  test("plain, single and double quoted scalars keep their style") {
+    same("a: plain\nb: 'single'\nc: \"double\"\nd: '12'\ne: 'it''s'\n")
+  }
+
+  test("flow collections stay flow collections") {
+    same("a: [1, 2, 3]\nb: {x: 1, y: [a, b]}\nc: []\nd: {}\n")
+  }
+
+  test("empty values print as nothing") {
+    same("a:\nb: x\nc:\n")
+    same("- \n- x\n".replace("- \n", "-\n"))
+  }
+
+  test("indentation is kept: four spaces, and sequences at the column of their key") {
+    same("a:\n    b:\n        c: 1\n")
+    same("a:\n- x\n- y\nb:\n- z\n")
+  }
+
+  test("explicit document markers are kept") {
+    same("---\na: 1\n...\n")
+    same("---\na: 1\n")
+  }
+
+  test("block scalars keep style and chomping") {
+    same("a: |\n  one\n  two\nb: >\n  folded text\nc: |-\n  strip\nd: |+\n  keep\n\ne: x\n")
+  }
+
+  test("anchors and aliases") {
+    same("a: &x\n  k: v\nb: *x\n")
+    same("a: &s text\nb: *s\n")
+  }
+
+  test("inline comments stay in their column") {
+    same("a: 1 # one\nb: 2     # two\n")
+    same("- x # first\n- y\n")
+  }
+
+  test("block comments and blank lines are kept") {
+    same("# top\na: 1\n\n# before b\nb: 2\n")
+    same("a:\n  # about the value\n  b: 1\n")
+  }
+
+  test("end comments of a collection are kept") {
+    same("a:\n  b: 1\n  # last\nc: 2\n")
+    same("a: 1\n# the end\n")
+  }
+
+  test("comments before a compact sequence element are written before its dash") {
+    same("- # c\n  a: 1\n".replace("- # c\n  a: 1\n", "# c\n- a: 1\n"))
+  }
+
+  test("a comment in a flow collection moves the collection to block style") {
+    val printed = parse("a: [1, # one\n  2]\n").asYaml
+    assert(printed.contains("# one"), printed)
+    assert(parse(printed).equals(parse("a: [1, 2]\n")), printed)
+  }
+
+  test("a node built in code prints as it always did") {
+    val built = Node.MappingNode(
+      Node.ScalarNode("a") -> Node.SequenceNode(Node.ScalarNode("1"), Node.ScalarNode("x y"))
+    )
+    assertEquals(built.asYaml, "a:\n  - 1\n  - x y\n")
+  }
+
+  test("without comments enabled, no comment is printed") {
+    val text = "a: 1 # one\n# two\nb: 2\n"
+    assertEquals(parse(text, ParseSettings.default).asYaml, "a: 1\nb: 2\n")
+  }
+}

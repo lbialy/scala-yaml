@@ -3,6 +3,8 @@ package org.virtuslab.yaml.internal.dump.serialize
 import scala.collection.mutable.Builder
 import org.virtuslab.yaml.CustomTag
 import org.virtuslab.yaml.Node
+import org.virtuslab.yaml.ScalarStyle
+import org.virtuslab.yaml.internal.load.reader.token.{ScalarStyle => InternalStyle}
 import org.virtuslab.yaml.Tag
 import org.virtuslab.yaml.internal.load.parse.Anchor
 import org.virtuslab.yaml.internal.load.parse.EventKind
@@ -14,9 +16,15 @@ import scala.collection.immutable.ArraySeq
 object SerializerImpl extends Serializer {
   override def toEvents(node: Node): Seq[EventKind] = {
     val builder = ArraySeq.newBuilder[EventKind]
-    builder.addOne(DocumentStart)
+    val p       = node.presentation
+    // the document markers are on the root node
+    builder.addOne(
+      if (p.explicitDocumentStart) new DocumentStart(explicit = true) else DocumentStart
+    )
     convertNode(node, builder, new Anchors)
-    builder.addOne(DocumentEnd).result()
+    builder
+      .addOne(if (p.explicitDocumentEnd) new DocumentEnd(explicit = true) else DocumentEnd)
+      .result()
   }
 
   /**
@@ -49,22 +57,49 @@ object SerializerImpl extends Serializer {
     else {
       val anchor = if (name eq null) None else Some(Anchor(name))
       // a tag that was written in the source and is not one of the core schema is kept
+      val presentation = node.presentation
       def collectionMetadata(tag: Tag): NodeEventMetadata =
         new NodeEventMetadata(
           anchor = anchor,
-          tag = if (tag.isInstanceOf[CustomTag]) Some(tag) else None
+          tag = if (tag.isInstanceOf[CustomTag]) Some(tag) else None,
+          presentation = presentation
         )
-      def hasProps(tag: Tag): Boolean = anchor.isDefined || tag.isInstanceOf[CustomTag]
+      // a collection written the way the source had it, or with an anchor or a tag
+      def hasProps(tag: Tag): Boolean =
+        anchor.isDefined || tag.isInstanceOf[CustomTag] || !presentation.isEmpty
       builder.addOne(node match {
         case scalar: Node.ScalarNode =>
-          new Scalar(
-            scalar.value,
-            metadata = new NodeEventMetadata(anchor = anchor, tag = new Some(scalar.tag))
-          )
+          presentation.scalarStyle match {
+            case Some(b: ScalarStyle.Block) =>
+              new Scalar(
+                scalar.value,
+                if (b.folded) InternalStyle.Folded else InternalStyle.Literal,
+                new NodeEventMetadata(
+                  anchor = anchor,
+                  tag = new Some(scalar.tag),
+                  blockHeader = b.index % 30,
+                  presentation = presentation
+                )
+              )
+            case style =>
+              new Scalar(
+                scalar.value,
+                style match {
+                  case Some(ScalarStyle.DoubleQuoted) => InternalStyle.DoubleQuoted
+                  case Some(ScalarStyle.SingleQuoted) => InternalStyle.SingleQuoted
+                  case _                              => InternalStyle.Plain
+                },
+                new NodeEventMetadata(
+                  anchor = anchor,
+                  tag = new Some(scalar.tag),
+                  presentation = presentation
+                )
+              )
+          }
         case mapping: Node.MappingNode =>
           builder.addOne(
             if (!hasProps(mapping.tag)) MappingStart
-            else new MappingStart(collectionMetadata(mapping.tag))
+            else new MappingStart(collectionMetadata(mapping.tag), presentation.flow)
           )
           val it = mapping.mappings.iterator
           while (it.hasNext) {
@@ -76,7 +111,7 @@ object SerializerImpl extends Serializer {
         case sequence: Node.SequenceNode =>
           builder.addOne(
             if (!hasProps(sequence.tag)) SequenceStart
-            else new SequenceStart(collectionMetadata(sequence.tag))
+            else new SequenceStart(collectionMetadata(sequence.tag), presentation.flow)
           )
           val it = sequence.nodes.iterator
           while (it.hasNext) convertNode(it.next(), builder, anchors)

@@ -1,6 +1,7 @@
 package org.virtuslab.yaml.internal.load.parse
 
 import org.virtuslab.yaml.Node
+import org.virtuslab.yaml.Presentation
 import org.virtuslab.yaml.Range
 import org.virtuslab.yaml.Tag
 import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
@@ -74,11 +75,14 @@ object EventKind {
 final case class NodeEventMetadata(
     anchor: Option[Anchor] = None,
     tag: Option[Tag] = None,
-    blockHeader: Int = 0
+    blockHeader: Int = 0,
+    // how the node was written (events of the serializer only): see Presentation
+    presentation: Presentation = Presentation.empty
 ) {
-  def withBlockHeader(header: Int) = this.copy(blockHeader = header)
-  def withAnchor(anchor: Anchor)   = this.copy(anchor = new Some(anchor))
-  def withTag(tag: Tag)            = this.copy(tag = new Some(tag))
+  def withPresentation(p: Presentation) = this.copy(presentation = p)
+  def withBlockHeader(header: Int)      = this.copy(blockHeader = header)
+  def withAnchor(anchor: Anchor)        = this.copy(anchor = new Some(anchor))
+  def withTag(tag: Tag)                 = this.copy(tag = new Some(tag))
 }
 
 object NodeEventMetadata {

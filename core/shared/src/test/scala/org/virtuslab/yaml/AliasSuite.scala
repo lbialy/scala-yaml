@@ -96,7 +96,11 @@ class AliasSuite extends munit.FunSuite {
     val out  = node.asYaml
     assertEquals(out.split("&x").length - 1, 1, out)
     assertEquals(out.split("\\*x").length - 1, 2, out)
-    assertEquals(out.linesIterator.count(_.trim == "- 1"), 1, out) // the content is written once
+    assertEquals(
+      out.linesIterator.count(_.contains("[1, 2]")),
+      1,
+      out
+    ) // the content is written once
     val again = parse(out)
     assertEquals(again, node)
     assert(value(again, "b") eq value(again, "a"))
@@ -123,7 +127,7 @@ class AliasSuite extends munit.FunSuite {
 
   test("print writes an anchor on the first occurrence and an alias for every later one") {
     val out = parse("a: &v [x]\nb: *v\nc: *v\nd: *v\n").asYaml
-    assertEquals(out, "a: &v\n  - x\nb: *v\nc: *v\nd: *v\n")
+    assertEquals(out, "a: &v [x]\nb: *v\nc: *v\nd: *v\n")
     val scalars = parse("a: &s one\nb: *s\n").asYaml
     assertEquals(scalars, "a: &s one\nb: *s\n")
     val nested = parse("- &a\n  - 1\n- *a\n").asYaml
@@ -131,7 +135,7 @@ class AliasSuite extends munit.FunSuite {
   }
 
   test("print: a node with an anchor that is used once keeps its anchor") {
-    assertEquals(parse("a: &only [x]\nb: y\n").asYaml, "a: &only\n  - x\nb: y\n")
+    assertEquals(parse("a: &only [x]\nb: y\n").asYaml, "a: &only [x]\nb: y\n")
   }
 
   test("print: a shared node without an anchor name is written in full, as before") {

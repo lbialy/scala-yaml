@@ -31,9 +31,9 @@ class NodeVisitorSuite extends munit.FunSuite {
          |      - .:/code
          |      - logvolume01:/var/log
          |    ports:
-         |      - 6000:6000
+         |      - "6000:6000"
          |  redis:
-         |    image: redis:alpine
+         |    image: "redis:alpine"
          |""".stripMargin
     assertEquals(modifiedYaml, exptectedYaml)
   }
@@ -70,9 +70,9 @@ class NodeVisitorSuite extends munit.FunSuite {
          |      - .:/code
          |      - logvolume01:/var/log
          |    ports:
-         |      - 5000:5000:6000
+         |      - "5000:5000:6000"
          |  redis:
-         |    image: redis:alpine:latest
+         |    image: "redis:alpine:latest"
          |""".stripMargin
     assertEquals(modifiedYaml, exptectedYaml)
   }

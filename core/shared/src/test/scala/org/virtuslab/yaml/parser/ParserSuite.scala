@@ -215,7 +215,8 @@ class ParserSuite extends BaseYamlSuite {
 
     val nodes = parseManyYamls(yaml).toOption.get
 
-    val actual = nodes.map(_.asYaml).mkString("---\n")
+    // the `---` of the second and the third document is on their root nodes
+    val actual = nodes.map(_.asYaml).mkString
 
     assertEquals(actual, yaml)
   }

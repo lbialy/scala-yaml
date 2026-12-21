@@ -237,7 +237,7 @@ Design rules:
 
 ## Comments
 
-**Status:** parsing with comments is implemented (`ParseSettings.withComments(true)`, off by default). Printing them back and the faithful iso tests are the next step (see [Roadmap](#roadmap)).
+**Status:** parsing with comments (`ParseSettings.withComments(true)`, off by default), printing them back and the faithful iso tests (`FaithfulIsoSuite`) are implemented.
 
 **Goal:** YAML as a configuration format, where comments carry reasons and context for the next reader (person or agent), as in Docker Compose files. Parsing to a `Node` and printing it back keeps comments. Decoding into classes drops them (there is nowhere to put them). Later, an `@comment` annotation on derived types will let encoders write comments.
 
@@ -262,11 +262,16 @@ Each rule has a test in `CommentSuite` (the test name starts with the rule numbe
 
 A stream that has no node (only comments and blank lines) has nowhere to keep them: `parseManyYamls` returns no document and the comments are dropped (`CommentRobustnessSuite` lists the three suite cases).
 
-### Still to do
+### Printing
 
-- **The printer** writes comments when a node has them: block comments at the node's indentation, inline comments after the value with the spacing the column says, end comments after the last entry (roadmap step 8, second half).
-- **Derivation:** decoders ignore comments; encoders write none until `@comment` exists.
-- **The test suite does not test comment preservation.** Its event format has no comment events: the 39 cases tagged `comment` (21 pass) check that comments are *skipped* correctly, and the runner uses the default (off). Preservation is tested in `CommentSuite` and `CommentRobustnessSuite` (comments on gives the same nodes as comments off for every suite case the parser passes and for the LinkML corpus, and no comment is lost).
+The printer writes a node that has a presentation the way it was written; a node without one (built in code) is written as before. `SerializerImpl` puts each node's `Presentation` on its events (`NodeEventMetadata.presentation`), and `PresenterImpl` uses it:
+
+- **Scalars:** plain, single-quoted, double-quoted, `|` and `>` as written (a single-quoted scalar that holds a line break or a control character becomes double-quoted; a folded scalar with a line that starts with white space becomes literal). A block scalar keeps its indentation indicator; chomping is derived from the value, so it is `-`, clip or `+` as the value needs. A written `!!str` stays. An empty plain value prints as nothing (`a:`, `-`).
+- **Collections:** flow stays flow, written in one line (`[a, b]`, `{a: 1}`; spacing inside is normalised). The indentation of each block collection is its recorded step (default 2); step 0 is a sequence at the column of its key, and the gap after a dash is step minus one.
+- **Documents:** `---` and `...` are written when the root node was written with them.
+- **Comments:** block comments and blank lines at the node's indentation before its line; inline comments after the node, in the recorded column (at least one space); end comments after the last entry of the collection at its indentation, and after the root. The block comments of the first entry of a collection that starts on the line of a dash are written before the dash.
+
+Known limits (not goals of byte identity): a comment before the first `---` is written after it; a flow collection that holds a comment anywhere inside is written in block style; the line width of a folded scalar and the content indentation of a block scalar (always 2 past its parent unless an indicator says otherwise) are not reproduced; blank lines at the start and end of a document are dropped (rule 4), so `a: 1⏎⏎---` prints without the blank line; with comments off nothing is printed. Parsed nodes now print in their source style: `Node.asYaml` of a parsed `[a, b]` is `[a, b]`, not a block sequence.
 
 ## Iso tests
 
@@ -317,7 +322,7 @@ The scanner is where the design is wrong. Items 1–5 are not bugs that can be f
 5. **Composer:** iterative instead of recursive, with the nesting-depth limit from `ParseSettings`; catch non-`YamlError` throwables at the API boundary.
 6. **Node model and `ParseSettings`:** ordered mappings, presentation, content-only equality, duplicate keys and multi-document policies, all in one release.
 7. **Semantic iso tests.**
-8. **Comments** behind the parser setting, then faithful iso tests. Later: `@comment` in derivation.
+8. **Comments** behind the parser setting, then faithful iso tests. Later: `@comment` in derivation. Done.
 9. **Merge keys** (on by default) and the alias and depth limits, all in `ParseSettings`.
 10. **Uncommon features:** groups B and D (the `?` token, explicit, empty and collection keys, key productions in the parser), then what is left of F3.
 

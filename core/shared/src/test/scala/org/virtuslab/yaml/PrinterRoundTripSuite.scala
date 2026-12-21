@@ -57,7 +57,14 @@ class PrinterRoundTripSuite extends munit.FunSuite {
   }
 
   test("core schema tags are not written when the document did not carry a custom tag") {
-    assertEquals(parse("a: 1\nb: [x]\nc: {d: e}\n").asYaml, "a: 1\nb:\n  - x\nc:\n  d: e\n")
+    // (a document is written the way it was: flow collections stay flow collections)
+    assertEquals(parse("a: 1\nb: [x]\nc: {d: e}\n").asYaml, "a: 1\nb: [x]\nc: {d: e}\n")
+    // a tree built in code gets the layout the printer always chose
+    val built = MappingNode(
+      (ScalarNode("a"): Node) -> (ScalarNode("1"): Node),
+      (ScalarNode("b"): Node) -> (SequenceNode(ScalarNode("x")): Node)
+    )
+    assertEquals(built.asYaml, "a: 1\nb:\n  - x\n")
   }
 
   test("an alias as a key") {

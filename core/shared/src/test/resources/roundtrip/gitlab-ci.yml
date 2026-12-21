@@ -1,0 +1,28 @@
+stages:
+  - build
+  - test
+
+variables: &vars
+  GIT_DEPTH: "1"
+  SBT_OPTS: -Xmx2g
+
+build:
+  stage: build
+  variables: *vars
+  script:
+    - sbt compile
+    - sbt package
+  only: [main, tags]
+  artifacts:
+    paths:
+      - target/*.jar
+    expire_in: 1 week
+
+test:
+  stage: test
+  variables: *vars
+  script:
+    - sbt test
+  # run on every merge request
+  except:
+    - schedules
