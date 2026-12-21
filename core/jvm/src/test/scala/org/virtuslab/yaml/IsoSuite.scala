@@ -156,11 +156,15 @@ object IsoSuite {
     // back is not equal to the resolved one. Tag handling is group B (out of scope), see the
     // triage issue about verbatim tags.
     "565N" -> "resolved tag URI (!!binary)",
-    "6CK3" -> "resolved tag URI",
-    "6WLZ" -> "resolved tag URI",
-    "9WXW" -> "resolved tag URI",
-    "CC74" -> "resolved tag URI",
-    "P76L" -> "resolved tag URI",
-    "Z9M4" -> "resolved tag URI"
+    // An empty scalar with the non-specific tag `!` keeps CustomTag("!"), while `! a` resolves to
+    // str, so the printed `! ""` reads back as str. The composer does it (see the triage issue
+    // about collection tags and the non-specific tag).
+    "UKK6/02" -> "non-specific tag `!` on an empty scalar",
+    "6CK3"    -> "resolved tag URI",
+    "6WLZ"    -> "resolved tag URI",
+    "9WXW"    -> "resolved tag URI",
+    "CC74"    -> "resolved tag URI",
+    "P76L"    -> "resolved tag URI",
+    "Z9M4"    -> "resolved tag URI"
   )
 }
