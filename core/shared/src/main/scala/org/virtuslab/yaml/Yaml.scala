@@ -4,7 +4,7 @@ import org.virtuslab.yaml.internal.dump.present.PresenterImpl
 import org.virtuslab.yaml.internal.dump.serialize.SerializerImpl
 import org.virtuslab.yaml.internal.load.DuplicateKeysCheck
 import org.virtuslab.yaml.internal.load.compose.ComposerImpl
-import org.virtuslab.yaml.internal.load.parse.{Event, EventKind}
+import org.virtuslab.yaml.internal.load.parse.Event
 import org.virtuslab.yaml.internal.load.parse.Parser
 import org.virtuslab.yaml.internal.load.parse.ParserImpl
 import org.virtuslab.yaml.internal.load.reader.Tokenizer
@@ -19,25 +19,20 @@ package object yaml {
       parseSettings: ParseSettings = ParseSettings.default
   ): Either[YamlError, Node] =
     for {
-      events <- {
+      parsed <- {
         val parser = ParserImpl(Tokenizer.make(str), parseSettings)
-        parser.getEvents()
+        parser.getEvents().map(events => (events, parser.documentCount))
       }
-      node <- composeOne(events, parseSettings)
+      node <- composeOne(parsed._1, parsed._2, parseSettings)
       node <- DuplicateKeysCheck(node, parseSettings.duplicateKeys)
     } yield node
 
   // `parseYaml` reads one document: what to do with a stream of several is a setting
   private def composeOne(
       events: List[Event],
+      documents: Int,
       settings: ParseSettings
-  ): Either[YamlError, Node] = {
-    var documents = 0
-    var rest      = events
-    while ((rest ne Nil) && documents < 2) {
-      if (rest.head.kind.isInstanceOf[EventKind.DocumentStart]) documents += 1
-      rest = rest.tail
-    }
+  ): Either[YamlError, Node] =
     if (documents < 2) ComposerImpl.fromEvents(events, settings)
     else
       settings.multipleDocuments match {
@@ -56,7 +51,6 @@ package object yaml {
             )
           )
       }
-  }
 
   /** Parse multiple YAML documents from the given string.
     */

@@ -35,7 +35,11 @@ private[yaml] object DuplicateKeysCheck {
     val stack   = new java.util.ArrayDeque[Node]
     var visited = null: java.util.IdentityHashMap[Node, java.lang.Boolean]
     var first   = null: Node
-    stack.push(root)
+
+    // scalars have nothing below them: do not put them on the stack
+    def push(n: Node): Unit = if (!n.isInstanceOf[ScalarNode]) stack.push(n)
+
+    push(root)
     while (!stack.isEmpty && ((first eq null) || !stopAtFirst)) {
       val node = stack.pop()
       // only an anchored node can be reached twice
@@ -45,46 +49,73 @@ private[yaml] object DuplicateKeysCheck {
           visited.put(node, java.lang.Boolean.TRUE) ne null
         } else false
       if (!seen) node match {
-        case SequenceNode(nodes, _) => nodes.foreach(stack.push)
+        case SequenceNode(nodes, _) => nodes.foreach(push)
         case m: MappingNode =>
-          val dup = duplicateIn(m)
+          val dup = scanMapping(m, stack)
           if ((dup ne null) && (first eq null)) first = dup
-          m.mappings.foreach { case (k, v) => stack.push(k); stack.push(v) }
         case _ =>
       }
     }
     first
   }
 
-  /** The second key of a pair of equal keys in `m`, or null. */
-  private def duplicateIn(m: MappingNode): Node = {
+  /**
+   * Looks for two equal keys in `m` and pushes its collection children. Up to 8 entries the keys
+   * are compared pairwise; above that they go into an open-addressing table, hashed by the
+   * string of a scalar (equal scalars have equal strings, and `String` caches its hash).
+   */
+  private def scanMapping(m: MappingNode, stack: java.util.ArrayDeque[Node]): Node = {
     val entries = m.mappings
     val n       = entries.size
-    if (n < 2) null
-    else if (n <= PairwiseLimit) {
-      val keys = new Array[Node](n)
-      var i    = 0
-      val it   = entries.keysIterator
-      while (it.hasNext) {
-        val k = it.next()
-        var j = 0
-        while (j < i) {
-          if (keys(j) == k) return k
-          j += 1
-        }
-        keys(i) = k
-        i += 1
+    var dup     = null: Node
+    var keys    = null: Array[Node]
+    var table   = null: Array[Node]
+    var mask    = 0
+    if (n > 1) {
+      if (n <= PairwiseLimit) keys = new Array[Node](n)
+      else {
+        var size = 16
+        while (size < 2 * n) size <<= 1
+        table = new Array[Node](size)
+        mask = size - 1
       }
-      null
-    } else {
-      val seen = new java.util.HashSet[Node](n * 2)
-      val it   = entries.keysIterator
-      while (it.hasNext) {
-        val k = it.next()
-        if (!seen.add(k)) return k
-      }
-      null
     }
+    var count = 0
+    val it    = entries.iterator
+    while (it.hasNext) {
+      val kv = it.next()
+      val k  = kv._1
+      val v  = kv._2
+      if (!k.isInstanceOf[ScalarNode]) stack.push(k)
+      if (!v.isInstanceOf[ScalarNode]) stack.push(v)
+      if ((dup eq null) && (n > 1)) {
+        if (keys ne null) {
+          var j = 0
+          while (j < count && (dup eq null)) {
+            if (keys(j) == k) dup = k
+            j += 1
+          }
+          keys(count) = k
+          count += 1
+        } else {
+          val h0 = k match {
+            case s: ScalarNode => s.value.hashCode
+            case other         => other.hashCode
+          }
+          var idx  = (h0 ^ (h0 >>> 16)) & mask
+          var slot = table(idx)
+          while ((slot ne null) && (dup eq null)) {
+            if (slot == k) dup = k
+            else {
+              idx = (idx + 1) & mask
+              slot = table(idx)
+            }
+          }
+          if (dup eq null) table(idx) = k
+        }
+      }
+    }
+    dup
   }
 
   private def error(key: Node): ComposerError = {

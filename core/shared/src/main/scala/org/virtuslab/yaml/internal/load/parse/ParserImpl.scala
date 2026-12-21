@@ -107,7 +107,10 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int) extends Parser {
   private val defaultDirectives = Map("!" -> "!", "!!" -> "tag:yaml.org,2002:")
   private val directives        = defaultDirectives.to(mutable.Map)
   // A document without `---` can only be the first one, or follow a document ended by `...`
-  private var documents         = 0
+  private var documents = 0
+
+  /** How many documents the parser has started so far. */
+  def documentCount: Int        = documents
   private var lastEndedExplicit = false
   // directives were read and the `---` they need has not come yet; `%YAML` once per document
   private var directivesPending = false
