@@ -21,17 +21,20 @@ private[reader] final class TokenizerContext(reader: Reader) {
     */
   var allowSimpleKey: Boolean = true
 
-  /**
-    * In a flow collection `:` is an indicator at the start of a token unless the previous
-    * indicator on this line was `:` too.
-    */
-  var afterColon: Boolean = false
+  /** How many tokens were scanned so far. */
+  def tokensScanned: Int = tokensParsed + tokens.length
 
-  /** A simple key may start here, and `:` is an indicator again. */
-  def allowKeys(): Unit = {
-    allowSimpleKey = true
-    afterColon = false
-  }
+  /**
+    * `tokensScanned` right after the last quoted scalar or flow collection end. When no other token
+    * came since, a `:` in a flow collection is a value indicator whatever follows it, and
+    * whatever separates the two (`{"a":1}`, YAML 1.2.2, 7.4.2).
+    */
+  var jsonLikeTokens: Int = -1
+
+  def afterJsonLike: Boolean = jsonLikeTokens == tokensScanned
+
+  /** A simple key may start here. */
+  def allowKeys(): Unit = allowSimpleKey = true
 
   private[this] var indentations      = new Array[Int](8)
   private[this] var indentationSize   = 0

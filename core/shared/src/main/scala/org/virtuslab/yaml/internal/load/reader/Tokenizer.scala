@@ -88,6 +88,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         ctx.leaveFlowSequence
         ctx.allowSimpleKey = false
         queue.append(new Token(FlowSequenceEnd, in.range))
+        ctx.jsonLikeTokens = ctx.tokensScanned
       case '{' =>
         in.skipCharacter()
         ctx.enterFlowMapping
@@ -99,6 +100,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         ctx.leaveFlowMapping
         ctx.allowSimpleKey = false
         queue.append(new Token(FlowMappingEnd, in.range))
+        ctx.jsonLikeTokens = ctx.tokensScanned
       case '&' =>
         val anchorToken = parseAnchorToken(false)
         appendKeyToken(queue, anchorToken, anchorToken.range)
@@ -315,6 +317,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         val scalarToken =
           new Token(Scalar(readScalar(), ScalarStyle.DoubleQuoted), range.withEndPos(in.pos))
         appendKeyToken(queue, scalarToken, range)
+        ctx.jsonLikeTokens = ctx.tokensScanned
       case '\'' =>
         val sb = new java.lang.StringBuilder
 
@@ -347,6 +350,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         val scalarToken =
           new Token(Scalar(readScalar(), ScalarStyle.SingleQuoted), range.withEndPos(in.pos))
         appendKeyToken(queue, scalarToken, range)
+        ctx.jsonLikeTokens = ctx.tokensScanned
       case '|' => queue.append(scanBlockScalar(folded = false))
       case '>' => queue.append(scanBlockScalar(folded = true))
       case '*' =>
@@ -364,7 +368,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
           .appendAll(ctx.checkIndents(-1))
           .append(new Token(StreamEnd, in.range))
       case c =>
-        if (c == ':' && (in.isNextBlankOrEnd || (ctx.isInFlowCollection && !ctx.afterColon))) {
+        if (c == ':' && isValueIndicator) {
           in.skipCharacter() // skip
           val mappingValueToken = new Token(MappingValue, in.range)
           if (ctx.hasSimpleKey) {
@@ -388,7 +392,6 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             throw ScannerError.from("Not found expected key for value", mappingValueToken)
           } else queue.append(new Token(MappingKey, in.range))
           ctx.allowSimpleKey = false
-          ctx.afterColon = true
           queue.append(mappingValueToken)
         } else if (c == '-' && in.column == 0 && isDocumentStart) {
           documentStartLine = in.line
@@ -427,7 +430,8 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             val c = in.peek()
             if (
               !(c == EOF ||
-                c == ':' && (in.isNextBlankOrEnd || in.peek(1) == ',' && isInFlowCollection) ||
+                c == ':' && (in.isNextBlankOrEnd ||
+                  isInFlowCollection && Chars.isFlowIndicator(in.peek(1))) ||
                 Chars.isWhite(c) && in.peek(1) == '#' ||
                 c == '.' && in.column == 0 && isDocumentEnd ||
                 c == '-' && in.column == 0 && isDocumentStart ||
@@ -483,6 +487,15 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         }
     }
   }
+
+  /**
+   * The cursor is on a `:`. It is the value indicator when a blank, the end of the input, or (in a
+   * flow collection) a flow indicator follows, and in a flow collection also after a quoted
+   * scalar or a flow collection; otherwise it starts a plain scalar (`::vector`, `[:x]`).
+   */
+  private def isValueIndicator: Boolean =
+    in.isNextBlankOrEnd ||
+      ctx.isInFlowCollection && (Chars.isFlowIndicator(in.peek(1)) || ctx.afterJsonLike)
 
   private def isDocumentStart = {
     val c1 = in.peek(1)

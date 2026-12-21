@@ -199,11 +199,10 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
       getNextEventImpl()
     } else throw ParseError.from(TokenKind.MappingValue, token)
 
+  // The value of a mapping entry may be a block sequence at the indentation of its key, which
+  // has no start token of its own; an anchor or a tag may come before it.
   private def parseMappingValueNode(token: Token) =
-    if (token.kind eq TokenKind.SequenceValue) {
-      productions.prepend(ParseMappingSequenceEnd).prepend(ParseSequenceEntry)
-      Event(new EventKind.SequenceStart(), token.range)
-    } else parseNode(token)
+    parseNode(token, indentlessSequence = true)
 
   private def parseMappingSequenceEnd(token: Token) =
     Event(EventKind.SequenceEnd, token.range)
@@ -348,7 +347,8 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
 
   private def parseNode(
       token: Token,
-      couldParseBlockCollection: Boolean = true
+      couldParseBlockCollection: Boolean = true,
+      indentlessSequence: Boolean = false
   ): Event = {
     val (metadata, nextToken) = parseNodeAttributes(token)
     nextToken.kind match {
@@ -364,6 +364,9 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
       case _: TokenKind.SequenceStart.type if couldParseBlockCollection =>
         in.popToken()
         productions.prepend(ParseSequenceEnd).prepend(ParseSequenceEntry)
+        Event(new EventKind.SequenceStart(metadata), nextToken.range)
+      case _: TokenKind.SequenceValue.type if indentlessSequence =>
+        productions.prepend(ParseMappingSequenceEnd).prepend(ParseSequenceEntry)
         Event(new EventKind.SequenceStart(metadata), nextToken.range)
       case _: TokenKind.FlowMappingStart.type =>
         in.popToken()
