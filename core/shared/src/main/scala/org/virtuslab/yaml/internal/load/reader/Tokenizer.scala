@@ -12,6 +12,7 @@ import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
 import org.virtuslab.yaml.internal.load.reader.token.Token
 import org.virtuslab.yaml.internal.load.reader.token.TokenKind
 import org.virtuslab.yaml.internal.load.reader.token.TokenKind._
+import org.virtuslab.yaml.internal.load.reader.Chars.EOF
 
 import scala.collection.mutable
 
@@ -101,7 +102,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
           sb.append('!')
           while ({
             val c = in.peek()
-            c != '>' && !Character.isWhitespace(c)
+            c != '>' && Chars.isNsChar(c)
           }) sb.append(in.read())
           if (in.peek() != '>') {
             throw ScannerError.from(in.range, "Lacks '>' which closes verbatim tag attribute")
@@ -115,10 +116,10 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             val c = in.peek()
             if (c == '[' || c == ']' || c == '{' || c == '}') {
               throw ScannerError.from(in.range, "Invalid character in tag")
-            } else if (c == '\u0000') {
+            } else if (c == EOF) {
               throw ScannerError.from(in.range, "Input stream ended unexpectedly")
             }
-            !Character.isWhitespace(c)
+            Chars.isNsChar(c)
           }) sb.append(in.read())
           try UrlDecoder.decode(sb.toString)
           catch {
@@ -138,10 +139,10 @@ private final class StringTokenizer(str: String) extends Tokenizer {
                 val c = in.peek()
                 if (c == '[' || c == ']' || c == '{' || c == '}') {
                   throw ScannerError.from(in.range, "Invalid character in tag")
-                } else if (c == '\u0000') {
+                } else if (c == EOF) {
                   throw ScannerError.from(in.range, "Input stream ended unexpectedly")
                 }
-                !Character.isWhitespace(c) && c != '!'
+                Chars.isNsChar(c) && c != '!'
               }) sb.append(in.read())
               in.peek() match {
                 case '!' =>
@@ -161,10 +162,10 @@ private final class StringTokenizer(str: String) extends Tokenizer {
           case ' ' =>
             TagValue.NonSpecific
           case c =>
-            if (c == '\u0000') {
+            if (c == EOF) {
               throw ScannerError.from(in.range, "Input stream ended unexpectedly")
             }
-            parseShorthandTag(c)
+            parseShorthandTag(c.toChar)
         })
         val token = new Token(tag, range)
         if (ctx.isPlainKeyAllowed) ctx.addPotentialKey(token)
@@ -192,7 +193,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
                   sb.append(in.read())
                   while ({
                     val c = in.peek()
-                    !Character.isWhitespace(c) && c != '!'
+                    Chars.isNsChar(c) && c != '!'
                   }) sb.append(in.read())
                   sb.append(in.read())
                   new TagHandle.Named(sb.toString)
@@ -205,7 +206,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
                 throw ScannerError.from(in.range, "Invalid tag prefix in TAG directive")
               }
               val sb = new java.lang.StringBuilder
-              while (!Character.isWhitespace(in.peek())) sb.append(in.read())
+              while (Chars.isNsChar(in.peek())) sb.append(in.read())
               val prefix = sb.toString
               if (c == '!') new TagPrefix.Local(prefix)
               else new TagPrefix.Global(prefix)
@@ -223,7 +224,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
       case '"' =>
         val sb = new java.lang.StringBuilder
 
-        def hexValue(c: Char): Int =
+        def hexValue(c: Int): Int =
           if (c >= '0' && c <= '9') c - 48
           else if (c >= 'a' && c <= 'f') c - 87
           else if (c >= 'A' && c <= 'F') c - 55
@@ -258,21 +259,12 @@ private final class StringTokenizer(str: String) extends Tokenizer {
                 readScalar()
               case '\n' | '\r' =>
                 in.skipCharacter() // skip '\'
-                val c = in.peek()
-                if (c == '\r' && in.peek(1) == '\n') in.skipN(2)
-                else if (c == '\n') in.skipCharacter()
+                in.skipCharacter() // skip the line break
+                checkTabIndent(allowComment = false)
                 var done = false
                 while (!done) {
-                  in.peek() match {
-                    case ' ' | '\t' =>
-                      in.skipCharacter()
-                    case '\n' =>
-                      in.skipCharacter()
-                    case '\r' if in.peek(1) == '\n' =>
-                      in.skipN(2)
-                    case _ =>
-                      done = true
-                  }
+                  if (in.isWhite || in.isNewline) in.skipCharacter()
+                  else done = true
                 }
                 checkNoDocumentMarkerInQuotedScalar()
                 readScalar()
@@ -289,32 +281,28 @@ private final class StringTokenizer(str: String) extends Tokenizer {
                   sb.append('u')
                 }
                 readScalar()
+              case EOF =>
+                throw ScannerError.from(in.range, "Unterminated double quoted scalar")
               case c =>
                 in.skipN(2)
-                sb.append(c)
+                sb.append(c.toChar)
                 readScalar()
             }
-          case '\u0000' =>
-            sb.toString
+          case EOF =>
+            throw ScannerError.from(in.range, "Unterminated double quoted scalar")
           case c =>
-            if (c == '\n' || (c == '\r' && in.peek(1) == '\n')) {
-              if (c == '\n') in.skipCharacter()
-              else in.skipN(2)
+            if (in.isNewline) {
+              in.skipCharacter()
+              checkTabIndent(allowComment = false)
               var emptyLines = 0
               var continue   = true
               while (continue) {
-                in.peek() match {
-                  case ' ' | '\t' =>
-                    in.skipCharacter()
-                  case '\n' =>
-                    emptyLines += 1
-                    in.skipCharacter()
-                  case '\r' if in.peek(1) == '\n' =>
-                    emptyLines += 1
-                    in.skipN(2)
-                  case _ =>
-                    continue = false
-                }
+                if (in.isWhite) in.skipCharacter()
+                else if (in.isNewline) {
+                  emptyLines += 1
+                  in.skipCharacter()
+                  checkTabIndent(allowComment = false)
+                } else continue = false
               }
               checkNoDocumentMarkerInQuotedScalar()
               if (emptyLines == 0) sb.append(' ')
@@ -327,7 +315,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
               }
             } else {
               in.skipCharacter()
-              sb.append(c)
+              sb.append(c.toChar)
             }
             readScalar()
         }
@@ -353,26 +341,21 @@ private final class StringTokenizer(str: String) extends Tokenizer {
               in.skipCharacter()
               sb.toString
             }
-          case '\u0000' => sb.toString
+          case EOF =>
+            throw ScannerError.from(in.range, "Unterminated single quoted scalar")
           case c =>
-            if (c == '\n' || (c == '\r' && in.peek(1) == '\n')) {
-              if (c == '\n') in.skipCharacter()
-              else in.skipN(2)
+            if (in.isNewline) {
+              in.skipCharacter()
+              checkTabIndent(allowComment = false)
               var emptyLines = 0
               var continue   = true
               while (continue) {
-                in.peek() match {
-                  case ' ' | '\t' =>
-                    in.skipCharacter()
-                  case '\n' =>
-                    emptyLines += 1
-                    in.skipCharacter()
-                  case '\r' if in.peek(1) == '\n' =>
-                    emptyLines += 1
-                    in.skipN(2)
-                  case _ =>
-                    continue = false
-                }
+                if (in.isWhite) in.skipCharacter()
+                else if (in.isNewline) {
+                  emptyLines += 1
+                  in.skipCharacter()
+                  checkTabIndent(allowComment = false)
+                } else continue = false
               }
               checkNoDocumentMarkerInQuotedScalar()
               if (emptyLines == 0) sb.append(' ')
@@ -385,7 +368,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
               }
             } else {
               in.skipCharacter()
-              sb.append(c)
+              sb.append(c.toChar)
             }
             readScalar()
         }
@@ -405,7 +388,10 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         val chompingIndicator = parseChompingIndicator()
         if (indentation eq None) indentation = parseIndentationIndicator()
         parseBlockHeader()
-        if (indentation eq None) skipUntilNextToken()
+        if (indentation eq None) {
+          checkBlockScalarLeadingTab()
+          skipUntilNextToken()
+        }
         val foldedIndent = indentation match {
           case Some(fi) => blockScalarIndent(fi)
           case _        => in.column
@@ -425,18 +411,18 @@ private final class StringTokenizer(str: String) extends Tokenizer {
                   in.skipCharacter()
                   sb.append('\n')
                 }
-                if (in.peek() != '\u0000') {
+                if (in.peek() != EOF) {
                   in.skipCharacter()
                   skipUntilNextIndent(foldedIndent)
                 }
-                if (in.column != foldedIndent || in.peek() == '\u0000' || isDocumentMarker) {
+                if (in.column != foldedIndent || in.peek() == EOF || isDocumentMarker) {
                   if (chompingIndicator eq BlockChompingIndicator.Keep) sb.append('\n')
                   sb.toString
                 } else readFolded(prevCharWasNewline = true)
               } else {
                 in.skipCharacter() // skip newline
                 skipUntilNextIndent(foldedIndent)
-                if (in.column != foldedIndent || in.peek() == '\u0000' || isDocumentMarker) {
+                if (in.column != foldedIndent || in.peek() == EOF || isDocumentMarker) {
                   chompingIndicator match {
                     case _: Keep.type => // if keep, strip all trailing newlines and spaces but count them and append counted amount of newlines
                       var count = 1
@@ -478,7 +464,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
               }
               sb.append(in.read())
               readFolded(thisLineIsIndented = true)
-            case '\u0000' => sb.toString
+            case EOF => sb.toString
             case _ =>
               sb.append(in.read())
               readFolded(thisLineIsIndented = thisLineIsIndented)
@@ -497,7 +483,10 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         val chompingIndicator = parseChompingIndicator()
         if (indentation eq None) indentation = parseIndentationIndicator()
         parseBlockHeader()
-        if (indentation eq None) in.skipWhitespaces()
+        if (indentation eq None) {
+          checkBlockScalarLeadingTab()
+          in.skipWhitespaces()
+        }
         val foldedIndent = indentation match {
           case Some(fi) => blockScalarIndent(fi)
           case _        => in.column
@@ -506,12 +495,13 @@ private final class StringTokenizer(str: String) extends Tokenizer {
 
         @tailrec
         def readLiteral(): String =
-          if (in.peek() == '\u0000') sb.toString
+          if (in.peek() == EOF) sb.toString
           else if (in.isNewline) {
             sb.append(in.read())
             ctx.isPlainKeyAllowed = true
             skipUntilNextIndent(foldedIndent)
-            if (!in.isWhitespace && in.column != foldedIndent || isDocumentMarker) sb.toString
+            if (!(in.isWhite || in.isNewline) && in.column != foldedIndent || isDocumentMarker)
+              sb.toString
             else readLiteral()
           } else {
             sb.append(in.read())
@@ -530,14 +520,14 @@ private final class StringTokenizer(str: String) extends Tokenizer {
         in.skipCharacter()
         ctx.isPlainKeyAllowed = true
         ctx.popPotentialKeysTo(queue).append(new Token(Comma, in.range))
-      case '\u0000' =>
+      case EOF =>
         ctx
           .popPotentialKeysTo(queue)
           .appendAll(ctx.checkIndents(-1))
           .append(new Token(StreamEnd, in.range))
       case c =>
         if (
-          c == ':' && (in.isNextWhitespace || (ctx.isInFlowCollection && ctx.isPlainKeyAllowed))
+          c == ':' && (in.isNextBlankOrEnd || (ctx.isInFlowCollection && ctx.isPlainKeyAllowed))
         ) {
           in.skipCharacter() // skip
           val mappingValueToken = new Token(MappingValue, in.range)
@@ -570,9 +560,9 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             .append(mappingValueToken)
         } else if (c == '-' && in.column == 0 && isDocumentStart) {
           documentStartLine = in.line
-          in.skipN(if (in.peek(3) == '\u0000') 3 else 4)
+          in.skipN(if (in.peek(3) == EOF) 3 else 4)
           queue.appendAll(ctx.parseDocumentStart(in.column))
-        } else if (c == '-' && in.isNextWhitespace) {
+        } else if (c == '-' && in.isNextBlankOrEnd) {
           // when last indent is lesser than current one, it means that this is start of the sequence
           if (ctx.isInBlockCollection && ctx.indent < in.column) {
             ctx.addIndent(in.column)
@@ -582,6 +572,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             throw ScannerError.from(in.range, "cannot start sequence")
           }
           in.skipCharacter() // skip '-'
+          checkNoTabBeforeNestedSequence()
           ctx.popPotentialKeysTo(queue).append(new Token(SequenceValue, in.range))
         } else if (c == '.' && in.column == 0 && isDocumentEnd) {
           in.skipN(3)
@@ -590,7 +581,7 @@ private final class StringTokenizer(str: String) extends Tokenizer {
             in.skipCharacter()
             next = in.peek()
           }
-          if (next != '#' && next != '\u0000' && !in.isNewline) {
+          if (next != '#' && next != EOF && !in.isNewline) {
             throw ScannerError.from(in.range, "Content is not allowed after document end marker")
           }
           queue.appendAll(ctx.parseDocumentEnd())
@@ -602,13 +593,13 @@ private final class StringTokenizer(str: String) extends Tokenizer {
           def skipLine(): Unit = {
             val c = in.peek()
             if (
-              !(c == '\u0000' ||
-                c == ':' && (in.isNextWhitespace || in.peek(1) == ',' && isInFlowCollection) ||
-                c == ' ' && in.peek(1) == '#' ||
+              !(c == EOF ||
+                c == ':' && (in.isNextBlankOrEnd || in.peek(1) == ',' && isInFlowCollection) ||
+                Chars.isWhite(c) && in.peek(1) == '#' ||
                 c == '.' && in.column == 0 && isDocumentEnd ||
                 c == '-' && in.column == 0 && isDocumentStart ||
                 !ctx.isAllowedSpecialCharacter(c) ||
-                c == '\n' || c == '\r' && in.peek(1) == '\n')
+                Chars.isBreak(c))
             ) {
               in.skipCharacter()
               // fast path: skip characters that cannot end the scalar or the line
@@ -618,9 +609,9 @@ private final class StringTokenizer(str: String) extends Tokenizer {
               while (
                 i < limit && {
                   val ch = str.charAt(i)
-                  if (ch == ' ') i + 1 == limit || str.charAt(i + 1) != '#'
+                  if (ch == ' ' || ch == '\t') i + 1 == limit || str.charAt(i + 1) != '#'
                   else
-                    (ch > ' ' || ch == '\t') && ch != ':' &&
+                    (ch > ' ' && (ch < '\u007f' || ch > '\u009f' && ch < '\ufffe')) && ch != ':' &&
                     !(isInFlowCollection && (ch == ',' || ch == ']' || ch == '}'))
                 }
               ) i += 1
@@ -669,14 +660,14 @@ private final class StringTokenizer(str: String) extends Tokenizer {
     val c1 = in.peek(1)
     val c2 = in.peek(2)
     val c3 = in.peek(3)
-    c1 == '-' && c2 == '-' && (Character.isWhitespace(c3) || c3 == '\u0000')
+    c1 == '-' && c2 == '-' && Chars.isBlankOrEnd(c3)
   }
 
   private def isDocumentEnd = {
     val c1 = in.peek(1)
     val c2 = in.peek(2)
     val c3 = in.peek(3)
-    c1 == '.' && c2 == '.' && (Character.isWhitespace(c3) || c3 == '\u0000')
+    c1 == '.' && c2 == '.' && Chars.isBlankOrEnd(c3)
   }
 
   /**
@@ -698,8 +689,8 @@ private final class StringTokenizer(str: String) extends Tokenizer {
     @tailrec
     def readAnchorName(): String = {
       val c = in.peek()
-      if (c == '\u0000') sb.toString
-      else if (!(c == '[' || c == ']' || c == '{' || c == '}' || c == ',') && !in.isWhitespace) {
+      if (c == EOF) sb.toString
+      else if (Chars.isNsAnchorChar(c)) {
         sb.append(in.read())
         readAnchorName()
       } else sb.toString
@@ -721,12 +712,26 @@ private final class StringTokenizer(str: String) extends Tokenizer {
    * This header is followed by a non-content line break with an optional comment.
    */
   private def parseBlockHeader(): Unit = {
-    var c: Char = 0
+    var c         = 0
+    var separated = false
     while ({
       c = in.peek()
-      c == ' '
-    }) in.skipCharacter()
-    if (c == '#') skipComment()
+      Chars.isWhite(c)
+    }) {
+      separated = true
+      in.skipCharacter()
+    }
+    if (c == '#') {
+      if (!separated) {
+        throw ScannerError.from(
+          in.range,
+          "A comment must be separated from the block scalar header"
+        )
+      }
+      skipComment()
+    } else if (c != EOF && !in.isNewline) {
+      throw ScannerError.from(in.range, "Unexpected character after the block scalar header")
+    }
     if (in.isNewline) in.skipCharacter()
   }
 
@@ -753,24 +758,107 @@ private final class StringTokenizer(str: String) extends Tokenizer {
 
   private def parseIndentationIndicator(): Option[Int] = {
     val c = in.peek()
-    if (c.isDigit) {
+    if (c >= '1' && c <= '9') {
       in.skipCharacter()
-      new Some(c.asDigit)
+      new Some(c - '0')
     } else None
   }
 
   def skipUntilNextToken(): Unit = {
-    var c: Char = 0
+    if (in.column == 0) checkTabIndent(allowComment = true)
+    var c = 0
     while ({
       c = in.peek()
       if (c == '#') {
+        checkCommentSeparated()
         skipComment()
         c = in.peek()
       }
-      Character.isWhitespace(c)
+      Chars.isWhite(c) || Chars.isBreak(c)
     }) {
-      if (c == '\n' || c == '\r' && in.peek(1) == '\n') ctx.isPlainKeyAllowed = true
+      val isBreak = Chars.isBreak(c)
+      if (isBreak) ctx.isPlainKeyAllowed = true
       in.skipCharacter()
+      if (isBreak) checkTabIndent(allowComment = true)
+    }
+  }
+
+  /**
+   * A nested block sequence on the same line as its parent entry is indented with spaces: `-\t-`
+   * is an error.
+   */
+  private def checkNoTabBeforeNestedSequence(): Unit = {
+    var k      = 0
+    var sawTab = false
+    while (Chars.isWhite(in.peek(k))) {
+      if (in.peek(k) == '\t') sawTab = true
+      k += 1
+    }
+    if (sawTab && in.peek(k) == '-' && Chars.isBlankOrEnd(in.peek(k + 1))) {
+      throw ScannerError.from(in.range, "Tabs are not allowed as indentation of a nested sequence")
+    }
+  }
+
+  /**
+   * Leading lines of a block scalar without an indentation indicator. A tab in the indentation
+   * of a line that holds more than whitespace cannot be content of the scalar, and leading empty
+   * lines may not be indented more than the first line with content.
+   */
+  private def checkBlockScalarLeadingTab(): Unit = {
+    var k        = 0
+    var maxBlank = 0
+    var done     = false
+    while (!done) {
+      var spaces = 0
+      while (in.peek(k + spaces) == ' ') spaces += 1
+      val c = in.peek(k + spaces)
+      if (c == '\t' && spaces <= ctx.indent) {
+        throw ScannerError.from(in.range, "Tabs are not allowed as indentation of a block scalar")
+      }
+      var j = k + spaces
+      while (Chars.isWhite(in.peek(j))) j += 1
+      val brk = in.breakLength(j)
+      if (brk > 0) {
+        maxBlank = Math.max(maxBlank, spaces)
+        k = j + brk
+      } else {
+        if (in.peek(j) != EOF && spaces > ctx.indent && spaces < maxBlank) {
+          throw ScannerError.from(
+            in.range,
+            "Leading empty lines of a block scalar are indented more than its first line"
+          )
+        }
+        done = true
+      }
+    }
+  }
+
+  /** A comment must start the line or follow s-white. */
+  private def checkCommentSeparated(): Unit = {
+    val before = in.peek(-1)
+    if (before != EOF && !Chars.isWhite(before) && !Chars.isBreak(before)) {
+      throw ScannerError.from(
+        in.range,
+        "A comment must be separated from other tokens by whitespace"
+      )
+    }
+  }
+
+  /**
+   * The cursor is at the start of a line. Indentation is made of spaces only: a tab in it is an
+   * error when content follows and the spaces before it do not already reach past the enclosing
+   * block indentation. Blank lines (and, when allowed, comment lines) may hold tabs.
+   */
+  private def checkTabIndent(allowComment: Boolean): Unit = {
+    var spaces = 0
+    while (in.peek(spaces) == ' ') spaces += 1
+    if (in.peek(spaces) == '\t' && spaces <= ctx.indent) {
+      var k = spaces
+      while (Chars.isWhite(in.peek(k))) k += 1
+      val c = in.peek(k)
+      if (!(c == EOF || Chars.isBreak(c) || allowComment && c == '#')) {
+        throw ScannerError.from(in.range, "Tabs are not allowed as indentation")
+      }
     }
   }
 
@@ -783,5 +871,5 @@ private final class StringTokenizer(str: String) extends Tokenizer {
   def skipUntilNextChar() = in.skipWhitespaces()
 
   private def skipComment(): Unit =
-    while (in.peek() != '\u0000' && !in.isNewline) in.skipCharacter()
+    while (in.peek() != EOF && !in.isNewline) in.skipCharacter()
 }

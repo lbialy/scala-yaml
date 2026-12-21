@@ -64,7 +64,7 @@ private[reader] case class TokenizerContext(reader: Reader) {
   def enterFlowMapping: Unit = flowMappingLevel += 1
   def leaveFlowMapping: Unit = flowMappingLevel -= 1
 
-  def isAllowedSpecialCharacter(char: Char): Boolean =
+  def isAllowedSpecialCharacter(char: Int): Boolean =
     if ((char == ',' || char == '}') && flowMappingLevel > 0) false
     else if ((char == ',' || char == ']') && flowSequenceLevel > 0) false
     else true
