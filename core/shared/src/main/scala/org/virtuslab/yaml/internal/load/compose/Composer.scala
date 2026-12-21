@@ -8,10 +8,12 @@ import org.virtuslab.yaml.Node
 import org.virtuslab.yaml.Range
 import org.virtuslab.yaml.Tag
 import org.virtuslab.yaml.YamlError
+import org.virtuslab.yaml.internal.load.NestingLimit
 import org.virtuslab.yaml.internal.load.parse.Anchor
 import org.virtuslab.yaml.internal.load.parse.Event
 import org.virtuslab.yaml.internal.load.parse.EventKind
 
+import scala.util.control.NonFatal
 import scala.jdk.CollectionConverters.MapHasAsScala
 
 /**
@@ -28,6 +30,7 @@ object ComposerImpl extends Composer {
   // A lightweight mutable wrapper avoiding `Result` allocation per event.
   private class Context(
       var events: List[Event],
+      val maxDepth: Int = NestingLimit.Default,
       private[this] var aliases: java.util.HashMap[Anchor, Node] = null
   ) {
     def getAliases: java.util.HashMap[Anchor, Node] = {
@@ -42,6 +45,7 @@ object ComposerImpl extends Composer {
       try new Right(composeNode(new Context(events)))
       catch {
         case err: ComposerError => new Left(err)
+        case NonFatal(e)        => new Left(unexpected(e))
       }
     }
 
@@ -68,107 +72,108 @@ object ComposerImpl extends Composer {
     try new Right(go(new mutable.ListBuffer[Node]))
     catch {
       case err: ComposerError => new Left(err)
+      case NonFatal(e)        => new Left(unexpected(e))
     }
   }
 
-  @tailrec
-  private def composeNode(
-      ctx: Context
-  ): Node = ctx.events match {
-    case head :: tail =>
-      // Advance the pointer so that recursive calls see the remaining sequence
-      ctx.events = tail
-      head.kind match {
-        case s: EventKind.Scalar =>
-          val tag = s.metadata.tag match {
-            case Some(t) => t
-            case _       => Tag.resolveTag(s.value, new Some(s.style))
+  // Whatever else goes wrong must not escape `parseYaml` as an exception.
+  private def unexpected(e: Throwable): ComposerError =
+    new ComposerError(s"Unexpected error while composing: ${e.getClass.getName}: ${e.getMessage}")
+
+  // An open collection: the children composed so far.
+  private sealed abstract class Frame(val anchor: Option[Anchor])
+  private final class SeqFrame(anchor: Option[Anchor]) extends Frame(anchor) {
+    val children: mutable.ListBuffer[Node] = new mutable.ListBuffer[Node]
+    var firstChildPos: Option[Range]       = None
+  }
+  private final class MapFrame(anchor: Option[Anchor]) extends Frame(anchor) {
+    val mappings: mutable.ListBuffer[(Node, Node)] = new mutable.ListBuffer[(Node, Node)]
+    var key: Node                                  = null // waiting for its value
+    var firstChildPos: Option[Range]               = None
+  }
+
+  /**
+   * Composes one node. The open collections are on an explicit stack, not on the call stack, so
+   * the depth of the document does not matter to the JVM; the nesting limit still applies.
+   */
+  private def composeNode(ctx: Context): Node = {
+    val stack = new java.util.ArrayDeque[Frame]
+    var done  = null: Node
+    while (done eq null) {
+      ctx.events match {
+        case head :: tail =>
+          ctx.events = tail
+          val top  = stack.peek() // null when no collection is open
+          var node = null: Node
+          head.kind match {
+            case s: EventKind.Scalar =>
+              val tag = s.metadata.tag match {
+                case Some(t) => t
+                case _       => Tag.resolveTag(s.value, new Some(s.style))
+              }
+              node = new Node.ScalarNode(s.value, tag, head.pos)
+              s.metadata.anchor match {
+                case Some(a) => ctx.getAliases.put(a, node)
+                case _       =>
+              }
+            case ss: EventKind.SequenceStart =>
+              if (stack.size >= ctx.maxDepth)
+                throw new ComposerError(NestingLimit.message(ctx.maxDepth))
+              stack.push(new SeqFrame(ss.metadata.anchor))
+            case ms: EventKind.MappingStart =>
+              if (stack.size >= ctx.maxDepth)
+                throw new ComposerError(NestingLimit.message(ctx.maxDepth))
+              stack.push(new MapFrame(ms.metadata.anchor))
+            case a: EventKind.Alias =>
+              node = ctx.getAliases.get(a.id)
+              if (node eq null) throw new ComposerError(s"There is no anchor for ${a.id} alias")
+            case _: EventKind.StreamStart.type | _: EventKind.DocumentStart =>
+            case _: EventKind.SequenceEnd.type if top.isInstanceOf[SeqFrame] =>
+              val f = stack.pop().asInstanceOf[SeqFrame]
+              node = new Node.SequenceNode(f.children.result(), Tag.seq, f.firstChildPos)
+              if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
+            case _: EventKind.MappingEnd.type
+                if top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null) =>
+              val f        = stack.pop().asInstanceOf[MapFrame]
+              val mappings = f.mappings
+              node = new Node.MappingNode(
+                ListMap
+                  .newBuilder[Node, Node]
+                  .addAll(new AbstractMapView[Node, Node] {
+                    override def iterator: Iterator[(Node, Node)] = mappings.iterator
+                    override def get(key: Node): Option[Node]     = None // only iterator is used
+                  })
+                  .result(),
+                Tag.map,
+                f.firstChildPos
+              )
+              if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
+            case event => throw new ComposerError(s"Expected YAML node, but found: $event")
           }
-          val node = new Node.ScalarNode(s.value, tag, head.pos)
-          s.metadata.anchor match {
-            case Some(a) => ctx.getAliases.put(a, node)
-            case _       =>
+          if (node ne null) {
+            val parent = stack.peek()
+            parent match {
+              case null => done = node
+              case f: SeqFrame =>
+                if (f.firstChildPos eq None) f.firstChildPos = node.pos
+                f.children.addOne(node)
+              case f: MapFrame =>
+                if (f.key eq null) f.key = node
+                else {
+                  f.mappings.addOne((f.key, node))
+                  f.firstChildPos = f.key.pos
+                  f.key = null
+                }
+            }
           }
-          node
-        case ss: EventKind.SequenceStart =>
-          composeSequenceNode(ctx, ss.metadata.anchor)
-        case ms: EventKind.MappingStart =>
-          composeMappingNode(ctx, ms.metadata.anchor)
-        case a: EventKind.Alias =>
-          val node = ctx.getAliases.get(a.id)
-          if (node eq null) throw new ComposerError(s"There is no anchor for ${a.id} alias")
-          node
-        case _: EventKind.StreamStart.type | _: EventKind.DocumentStart =>
-          composeNode(ctx)
-        case event => throw new ComposerError(s"Expected YAML node, but found: $event")
+        case _ =>
+          stack.peek() match {
+            case _: SeqFrame => throw new ComposerError("Not found SequenceEnd event for sequence")
+            case _: MapFrame => throw new ComposerError("Not found MappingEnd event for mapping")
+            case _           => throw new ComposerError("No events available")
+          }
       }
-    case _ => throw new ComposerError("No events available")
-  }
-
-  private def composeSequenceNode(
-      ctx: Context,
-      anchorOpt: Option[Anchor]
-  ): Node.SequenceNode = {
-
-    @tailrec
-    def go(
-        children: mutable.ListBuffer[Node],
-        firstChildPos: Option[Range]
-    ): Node.SequenceNode = ctx.events match {
-      case e :: tail =>
-        if (e.kind eq EventKind.SequenceEnd) {
-          ctx.events = tail
-          val sequence = new Node.SequenceNode(children.result(), Tag.seq, firstChildPos)
-          if (anchorOpt.isDefined) ctx.getAliases.put(anchorOpt.get, sequence)
-          sequence
-        } else {
-          val node = composeNode(ctx)
-          val nextPos =
-            if (firstChildPos eq None) node.pos
-            else firstChildPos
-          go(children.addOne(node), nextPos)
-        }
-      case _ =>
-        throw new ComposerError("Not found SequenceEnd event for sequence")
     }
-
-    go(new mutable.ListBuffer[Node], None)
-  }
-
-  private def composeMappingNode(
-      ctx: Context,
-      anchorOpt: Option[Anchor]
-  ): Node.MappingNode = {
-
-    @tailrec
-    def go(
-        mappings: mutable.ListBuffer[(Node, Node)],
-        firstChildPos: Option[Range]
-    ): Node.MappingNode = ctx.events match {
-      case e :: tail =>
-        if (e.kind eq EventKind.MappingEnd) {
-          ctx.events = tail
-          val mapping = new Node.MappingNode(
-            ListMap
-              .newBuilder[Node, Node]
-              .addAll(new AbstractMapView[Node, Node] {
-                override def iterator: Iterator[(Node, Node)] = mappings.iterator
-                override def get(key: Node): Option[Node]     = None // only iterator will be used
-              })
-              .result(),
-            Tag.map,
-            firstChildPos
-          )
-          if (anchorOpt.isDefined) ctx.getAliases.put(anchorOpt.get, mapping)
-          mapping
-        } else {
-          val keyNode = composeNode(ctx)
-          mappings.addOne((keyNode, composeNode(ctx)))
-          go(mappings, keyNode.pos)
-        }
-      case _ => throw new ComposerError("Not found MappingEnd event for mapping")
-    }
-
-    go(new mutable.ListBuffer[(Node, Node)], None)
+    done
   }
 }

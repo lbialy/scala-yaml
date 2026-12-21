@@ -1,6 +1,9 @@
 package org.virtuslab.yaml.internal.load.parse
 
 import scala.collection.mutable
+import scala.util.control.NonFatal
+import org.virtuslab.yaml.{ComposerError, ScannerError}
+import org.virtuslab.yaml.internal.load.NestingLimit
 import org.virtuslab.yaml.{CoreSchemaTag, CustomTag, ParseError, Tag, YamlError}
 import org.virtuslab.yaml.internal.load.TagValue
 import org.virtuslab.yaml.internal.load.reader.Tokenizer
@@ -110,24 +113,50 @@ final class ParserImpl private (in: Tokenizer) extends Parser {
   private var directivesPending = false
   private var yamlDirectiveSeen = false
 
+  // open collections, counted on the events handed out
+  private var depth = 0
+
+  private def nextEvent(): Event = {
+    val event = getNextEventImpl()
+    event.kind match {
+      case _: EventKind.SequenceStart | _: EventKind.MappingStart =>
+        depth += 1
+        if (depth > NestingLimit.Default) {
+          throw ScannerError.from(
+            event.pos.getOrElse(in.peekTokenUnsafe().range),
+            NestingLimit.message(NestingLimit.Default)
+          )
+        }
+      case _: EventKind.SequenceEnd.type | _: EventKind.MappingEnd.type => depth -= 1
+      case _                                                            =>
+    }
+    event
+  }
+
   def getEvents(): Either[YamlError, List[Event]] =
     try {
       val events = new mutable.ListBuffer[Event]
-      while (productions.length > 0) events.append(getNextEventImpl())
+      while (productions.length > 0) events.append(nextEvent())
       new Right(events.toList)
     } catch {
       case err: YamlError => new Left(err)
+      case NonFatal(e)    => new Left(unexpected(e))
     }
 
   override def getNextEvent(): Either[YamlError, Event] =
     try
       new Right({
-        if (productions.length > 0) getNextEventImpl()
+        if (productions.length > 0) nextEvent()
         else Event.streamEnd
       })
     catch {
       case err: YamlError => new Left(err)
+      case NonFatal(e)    => new Left(unexpected(e))
     }
+
+  // Whatever else goes wrong in the scanner or the parser must not escape as an exception.
+  private def unexpected(e: Throwable): YamlError =
+    new ComposerError(s"Unexpected error while parsing: ${e.getClass.getName}: ${e.getMessage}")
 
   private def clearDirectives(): Unit = {
     directives.clear()
