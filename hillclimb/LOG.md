@@ -8,6 +8,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | Experiment | Verdict | JVM score | Native score |
 |---|---|---|---|
 | E1 skip runs of indentation spaces | ACCEPTED 5986e81 | -0.27% | +7.48% |
+| E2 split the input into lines only when an error message needs them | ACCEPTED 9957e88 | +12.85% | +10.35% |
 
 ### Position against the targets
 
@@ -50,3 +51,12 @@ JVM:    score -0.27%; events core +1.47, dynamics -0.15, TC57 -2.30; node core -
 Native: score +7.48%; events core +7.54, dynamics +7.10, TC57 +7.76; node core +8.55, dynamics +9.40, TC57 +4.59 (all B faster); B/op unchanged
 Tests: pass
 Notes: neutral on the JVM here (the laptop's +4-7% does not reproduce on this box), a clear win on Native, about three times the A/A bias.
+
+## E2 — Split the input into lines only when an error message needs them — ACCEPTED 9957e88
+Hypothesis: `StringReader.splitLines` is 9% of the events time in the maintainer's profile and allocates a String per line; only error messages read the lines.
+Change: `Range.scala` (a hand-written class instead of a case class: `input` is a lazy view, `InputLines`), `Reader.scala`, new `RangeSuite`, one sentence of `PARSER.md`.
+Public API: `Range` is no longer a case class. `apply`, `new` (with the default `end`), `unapply`, `copy`, `equals`, `hashCode`, `toString`, `productElement*` are kept, so sources that use it still compile. Lost: `Mirror.Of[Range]` (Scala 3) and the companion as a function value (`Range.tupled`).
+JVM:    score +12.85%; events core +24.41% (faster, B/op -11.37%); events dynamics +13.54% (faster, B/op -11.35%); events TC57 +12.19% (faster, B/op -10.95%); node core +11.82% (faster, B/op -10.17%); node dynamics +9.16% (faster, B/op -10.22%); node TC57 +6.79% (faster, B/op -9.83%)
+Native: score +10.35%; events core +7.38% (faster, B/op -4.94%); events dynamics +21.37% (faster, B/op -4.95%); events TC57 +5.66% (overlap, B/op -4.60%); node core +9.73% (faster, B/op -4.22%); node dynamics +6.40% (overlap, B/op -4.26%); node TC57 +12.33% (faster, B/op -3.95%)
+Tests: pass (new `RangeSuite`)
+Notes: the biggest single item of the profile, and it was pure waste. Memory held by a parsed document drops as well (no second copy of the lines).
