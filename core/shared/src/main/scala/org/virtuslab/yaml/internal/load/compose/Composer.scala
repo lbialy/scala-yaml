@@ -49,6 +49,7 @@ object ComposerImpl extends Composer {
       val maxAliases: Int,
       val duplicateKeys: DuplicateKeys,
       val comments: Boolean,
+      val mergeKeys: Boolean,
       private[this] var aliases: java.util.HashMap[Anchor, Node] = null
   ) {
     // own-line comments and blank lines seen and not yet given to a node (comments on only)
@@ -71,7 +72,8 @@ object ComposerImpl extends Composer {
           settings.maxNestingDepth,
           settings.maxAliasesForCollections,
           settings.duplicateKeys,
-          settings.comments
+          settings.comments,
+          settings.mergeKeys
         )
         new Right(finishDocument(ctx, composeNode(ctx)))
       } catch {
@@ -89,7 +91,8 @@ object ComposerImpl extends Composer {
       settings.maxNestingDepth,
       settings.maxAliasesForCollections,
       settings.duplicateKeys,
-      settings.comments
+      settings.comments,
+      settings.mergeKeys
     )
 
     @tailrec
@@ -125,17 +128,71 @@ object ComposerImpl extends Composer {
     }
   }
 
-  private def duplicateKeyMessage(key: Node): String = {
-    val where = key.pos match {
-      case Some(range) =>
-        s" at line ${range.start.line}, column ${range.start.column}\n${range.errorMsg}"
-      case None => ""
+  // where a node is, for an error message
+  private def at(node: Node): String = node.pos match {
+    case Some(range) =>
+      s" at line ${range.start.line}, column ${range.start.column}\n${range.errorMsg}"
+    case None => ""
+  }
+
+  // The merge key: a plain `<<` (without a tag), or a scalar tagged `!!merge`.
+  private def isMergeKey(key: Node): Boolean = key match {
+    case s: Node.ScalarNode =>
+      if (s.tag eq Tag.str) {
+        s.value == "<<" && !s.presentation.explicitTag &&
+        s.presentation.scalarStyle.contains(ScalarStyle.Plain)
+      } else s.tag.value == "tag:yaml.org,2002:merge"
+    case _ => false
+  }
+
+  // Keeps the entry of a merge key apart from the ordinary entries, until the mapping closes.
+  private def holdMerge(ctx: Context, f: MapFrame, value: Node, isAlias: Boolean): Unit = {
+    val valid = value match {
+      case _: Node.MappingNode  => true
+      case s: Node.SequenceNode => s.nodes.forall(_.isInstanceOf[Node.MappingNode])
+      case _                    => false
     }
+    if (!valid) {
+      throw new ComposerError(
+        s"The value of a merge key must be a mapping or a sequence of mappings${at(f.key)} " +
+          "(set ParseSettings.withMergeKeys(false) to read `<<` as an ordinary key)"
+      )
+    }
+    if ((f.mergeKey ne null) && (ctx.duplicateKeys eq DuplicateKeys.Error))
+      throw new ComposerError(duplicateKeyMessage(f.key))
+    f.mergeKey = f.key
+    f.mergeValue = value
+    if (ctx.comments) {
+      // the entry is not in the result: its comments go on to the next node
+      if (!isAlias) holdFirst(ctx, value.presentation.comments)
+      holdFirst(ctx, f.key.presentation.comments)
+    }
+  }
+
+  // The entries of a mapping with a merge key: the merged ones that the mapping does not have
+  // itself, the first of the merged mappings winning, then its own.
+  private def merged(own: OrderedNodeMap, value: Node): OrderedNodeMap = {
+    val out  = new OrderedNodeMap.Builder
+    val seen = new java.util.HashSet[Node]
+    def add(from: Node): Unit = from match {
+      case m: Node.MappingNode =>
+        m.mappings.foreach { case (k, v) => if (!own.contains(k) && seen.add(k)) out.addOne(k, v) }
+      case _ =>
+    }
+    value match {
+      case s: Node.SequenceNode => s.nodes.foreach(add)
+      case m                    => add(m)
+    }
+    own.foreach { case (k, v) => out.addOne(k, v) }
+    out.result()
+  }
+
+  private def duplicateKeyMessage(key: Node): String = {
     val shown = key match {
       case Node.ScalarNode(value, _) => s"'$value'"
       case _                         => "(a collection)"
     }
-    s"Duplicate key $shown in a mapping$where " +
+    s"Duplicate key $shown in a mapping${at(key)} " +
       "(set ParseSettings.withDuplicateKeys(DuplicateKeys.KeepLast) to allow it)"
   }
 
@@ -157,6 +214,17 @@ object ComposerImpl extends Composer {
       k match {
         case c: EventKind.Comment => ctx.pending.add(new Held(false, c.text, c.column))
         case _                    => ctx.pending.add(new Held(true, "", 0))
+      }
+    }
+
+  // comments of a node that is not in the result, before the ones that are pending already
+  private def holdFirst(ctx: Context, comments: Comments): Unit =
+    if (!comments.isEmpty) {
+      if (ctx.pending eq null) ctx.pending = new java.util.ArrayList[Held]
+      var i = 0
+      (comments.block ::: comments.inline.toList ::: comments.end).foreach { c =>
+        ctx.pending.add(i, new Held(c.isBlankLine, c.text, c.column))
+        i += 1
       }
     }
 
@@ -310,6 +378,8 @@ object ComposerImpl extends Composer {
   ) extends Frame(anchor, presentation, column) {
     val mappings: OrderedNodeMap.Builder = new OrderedNodeMap.Builder
     var key: Node                        = null // waiting for its value
+    var mergeKey: Node                   = null // `<<`, whose entry is not among `mappings`
+    var mergeValue: Node                 = null
     var firstChildPos: Option[Range]     = None
   }
 
@@ -505,8 +575,9 @@ object ComposerImpl extends Composer {
                 if (ctx.comments)
                   withComments(f.presentation, collectionComments(ctx, f, stack.peek()))
                 else f.presentation
+              val own = f.mappings.result()
               node = new Node.MappingNode(
-                f.mappings.result(),
+                if (f.mergeValue eq null) own else merged(own, f.mergeValue),
                 f.tag,
                 f.firstChildPos,
                 rootMarks(p, stack.peek())
@@ -524,7 +595,9 @@ object ComposerImpl extends Composer {
               case f: MapFrame =>
                 if (f.key eq null) f.key = node
                 else {
-                  f.mappings.addOne(f.key, node)
+                  if (ctx.mergeKeys && isMergeKey(f.key))
+                    holdMerge(ctx, f, node, head.kind.isInstanceOf[EventKind.Alias])
+                  else f.mappings.addOne(f.key, node)
                   f.firstChildPos = f.key.pos
                   f.key = null
                 }

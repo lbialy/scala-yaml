@@ -25,6 +25,7 @@ package org.virtuslab.yaml
  * | `duplicateKeys`     | [[DuplicateKeys.Error]]  | [[DuplicateKeys.KeepLast]]         |
  * | `multipleDocuments` | [[MultipleDocuments.Error]] | `KeepFirst`, `KeepLast`        |
  * | `maxAliasesForCollections` | 50 (as snakeyaml) | any limit from 0 up             |
+ * | `mergeKeys`         | on                     | off (`<<` is an ordinary key, as in the YAML 1.2 core schema) |
  * | `comments`          | off                    | on (comments and blank lines are kept in `Presentation.comments`) |
  */
 final class ParseSettings private (
@@ -32,7 +33,8 @@ final class ParseSettings private (
     val duplicateKeys: DuplicateKeys,
     val multipleDocuments: MultipleDocuments,
     val maxAliasesForCollections: Int,
-    val comments: Boolean
+    val comments: Boolean,
+    val mergeKeys: Boolean
 ) {
 
   /**
@@ -83,26 +85,54 @@ final class ParseSettings private (
    */
   def withComments(on: Boolean): ParseSettings = copy(comments = on)
 
+  /**
+   * Whether the merge key `<<` (a YAML 1.1 type that Compose files and CI configurations use) is
+   * applied. The default is `true`:
+   *
+   * {{{
+   * defaults: &d {retries: 3, timeout: 10}
+   * job:
+   *   <<: *d
+   *   timeout: 60      # job is {retries: 3, timeout: 60}
+   * }}}
+   *
+   *  - The value of `<<` is a mapping, usually an alias to one, or a sequence of mappings; any other
+   *    value is an error.
+   *  - A key of the mapping itself wins over a merged one, wherever it stands; in a sequence the
+   *    earlier mapping wins. Merged keys are never duplicates; a second `<<` in a mapping is one.
+   *  - The merged entries come first, in the order of the merged mappings, then the entries of the
+   *    mapping itself in source order.
+   *  - The merge key is a plain `<<`, or a scalar tagged `!!merge`; a quoted `"<<"` is an ordinary
+   *    key.
+   *
+   * The node holds the merged mapping, and printing it writes the merged entries, not the `<<`.
+   * With `false`, `<<` is an ordinary string key.
+   */
+  def withMergeKeys(on: Boolean): ParseSettings = copy(mergeKeys = on)
+
   private def copy(
       maxNestingDepth: Int = maxNestingDepth,
       duplicateKeys: DuplicateKeys = duplicateKeys,
       multipleDocuments: MultipleDocuments = multipleDocuments,
       maxAliasesForCollections: Int = maxAliasesForCollections,
-      comments: Boolean = comments
+      comments: Boolean = comments,
+      mergeKeys: Boolean = mergeKeys
   ): ParseSettings =
     new ParseSettings(
       maxNestingDepth,
       duplicateKeys,
       multipleDocuments,
       maxAliasesForCollections,
-      comments
+      comments,
+      mergeKeys
     )
 
   override def equals(other: Any): Boolean = other match {
     case that: ParseSettings =>
       maxNestingDepth == that.maxNestingDepth && duplicateKeys == that.duplicateKeys &&
       multipleDocuments == that.multipleDocuments &&
-      maxAliasesForCollections == that.maxAliasesForCollections && comments == that.comments
+      maxAliasesForCollections == that.maxAliasesForCollections && comments == that.comments &&
+      mergeKeys == that.mergeKeys
     case _ => false
   }
 
@@ -111,13 +141,14 @@ final class ParseSettings private (
     duplicateKeys,
     multipleDocuments,
     Int.box(maxAliasesForCollections),
-    Boolean.box(comments)
+    Boolean.box(comments),
+    Boolean.box(mergeKeys)
   )
 
   override def toString: String =
     s"ParseSettings(maxNestingDepth = $maxNestingDepth, duplicateKeys = $duplicateKeys, " +
       s"multipleDocuments = $multipleDocuments, maxAliasesForCollections = $maxAliasesForCollections, " +
-      s"comments = $comments)"
+      s"comments = $comments, mergeKeys = $mergeKeys)"
 }
 
 /** What to do with a mapping that has the same key twice; see [[ParseSettings.withDuplicateKeys]]. */
@@ -157,6 +188,7 @@ object ParseSettings {
       duplicateKeys = DuplicateKeys.Error,
       multipleDocuments = MultipleDocuments.Error,
       maxAliasesForCollections = 50,
-      comments = false
+      comments = false,
+      mergeKeys = true
     )
 }

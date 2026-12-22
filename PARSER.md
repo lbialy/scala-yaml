@@ -200,7 +200,7 @@ Cases per group:
 The test suite says nothing about how often a feature is used. This is the judgement behind the group order, aimed at YAML as a configuration language (Docker Compose, Kubernetes, CI pipelines, OpenAPI):
 
 - **Common, do early:** block scalars `|` and `>` with chomping (ConfigMaps, CI scripts), multi-line quoted and plain scalars, multi-document streams (Kubernetes manifests), `%YAML 1.2` at the top of a file, comments (see [Comments](#comments)).
-- **Anchors and aliases are common, not fringe.** Compose files, GitLab CI, CircleCI and OpenAPI documents use them, usually with the **merge key** `<<: *defaults`. Anchors already mostly work (17 of 25 suite cases pass). Merge keys are not supported: they are a YAML 1.1 type, not part of the 1.2 core schema, so the suite does not test them. Add them, on by default (see [Decisions](#decisions)), together with a **limit on alias expansion** (the composer has none, which leaves "billion laughs" inputs open).
+- **Anchors and aliases are common, not fringe.** Compose files, GitLab CI, CircleCI and OpenAPI documents use them, usually with the **merge key** `<<: *defaults`. Anchors already mostly work (17 of 25 suite cases pass). Merge keys were not supported before batch 2: they are a YAML 1.1 type, not part of the 1.2 core schema, so the suite does not test them. Add them, on by default (see [Decisions](#decisions)), together with a **limit on alias expansion** (done, see `ParseSettings`).
 - **Uncommon, do last (batch 2):** explicit `?` keys, collections as keys, empty keys (they cannot map to a Scala `Map[String, …]` anyway); `%TAG` directives, local and verbatim tags, the non-specific `!` tag; most wrongly-accepted inputs (the parser is too lenient, which rarely hurts users).
 
 ## Node model: order, presentation, equality
@@ -375,6 +375,14 @@ Rules settled for keys and flow collections (#23, group D2 done):
 - A merge key is a plain `<<` or one tagged `!!merge`; a quoted `"<<"` is an ordinary key. Merging counts against the alias limit like any alias.
 - The result is the expanded mapping. Printing a node built by a merge writes the expanded entries; the printer does not reconstruct `<<` (documented; faithful iso inputs avoid `<<`).
 - With merge keys off, `<<` is an ordinary string key.
+
+Rules settled while implementing them (#25 done; tests in `MergeKeySuite`):
+
+- A key that the mapping overrides is one of its own entries, so it stands in its source position, not in that of the merged entry (PyYAML and SnakeYAML put it where the merged entry was).
+- Any scalar tagged `!!merge` is a merge key; `!!str <<` and `! <<` are not. An ordinary `"<<"` next to a merge key is no duplicate of it. With `DuplicateKeys.KeepLast` the last of two merge keys counts.
+- `<<: []` merges nothing; `<<:` without a value is an error.
+- With comments on, the comments on a `<<` entry go on to the next node, as those around an alias do. Merged entries are the nodes of the merged mapping, so they bring their own comments along, once for each merge.
+- The printer writes `*name` for a merged value that has an anchor (it is the same object). A `<<` key in a node built in code is written as `"<<"`, so that it reads back as an ordinary key. A plain `<<` that was parsed with merge keys off is written plain, so a document read that way round-trips unchanged.
 
 **Printing.** A new `PrintSettings`, built like `ParseSettings` (a `final class` with `withX` methods and `PrintSettings.default`), passed as an implicit parameter with a default to `Node.asYaml` and `T.asYaml`. Its first option, `withSourceStyle(on: Boolean)` (default on), chooses between writing a parsed node in its source style (presentation, comments) and the 0.3.x output (block collections, plain scalars where they read back, no comments).
 

@@ -584,6 +584,7 @@ object PresenterImpl extends Presenter {
           (style eq ScalarStyle.Folded) || requiresDoubleQuoting(value) ||
           flow && hasFlowIndicator(value)
         ) escapeDoubleQuoted(value)
+        else if (key && !faithful && value == "<<") escapeDoubleQuoted(value) // not a merge key
         else if (style eq ScalarStyle.Plain) sb.append(value)
         else if (style eq ScalarStyle.SingleQuoted) escapeSingleQuoted(value)
       } else if (tag.contains(Tag.nullTag)) {
