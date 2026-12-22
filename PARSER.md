@@ -80,7 +80,7 @@ Scanner errors are exceptions converted to `Left` at `getEvents()`, which is fin
 
 ### 9. Batch-only, whole-input design
 
-`parseYaml` materializes every event as a `List[Event]` before composing. `StringReader` splits the whole input into a `Vector` of lines up front, only for error messages, and every `Range` holds a reference to it. There is no way to parse from a `Reader`/`InputStream` or to stop after the first document. That is acceptable for config files but rules out large inputs.
+`parseYaml` materializes every event as a `List[Event]` before composing. Every `Range` holds a reference to the input, which is split into a `Vector` of lines on first use, for error messages only. There is no way to parse from a `Reader`/`InputStream` or to stop after the first document. That is acceptable for config files but rules out large inputs.
 
 ### 10. Node equality includes positions
 

@@ -1,5 +1,6 @@
 package org.virtuslab.yaml.internal.load.reader
 
+import org.virtuslab.yaml.InputLines
 import org.virtuslab.yaml.Position
 import org.virtuslab.yaml.Range
 import org.virtuslab.yaml.ScannerError
@@ -64,11 +65,13 @@ private[yaml] class StringReader(in: String) extends Reader {
   var line: Int         = 0
   var column: Int       = 0
   var offset: Int       = 0
-  val lines             = StringReader.splitLines(in)
+
+  // split into lines only when an error message needs them
+  private[this] val lines = new InputLines(in, null)
 
   override def pos = new Position(offset, line, column)
 
-  override def range = new Range(pos, lines)
+  override def range = new Range(pos, lines, None)
 
   override def peek(n: Int = 0): Int = {
     val i = offset + n
