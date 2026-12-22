@@ -1,0 +1,52 @@
+# Hill climb log (round 3)
+
+Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix, release-full).
+"Score" is the geometric mean of the six `CorpusBench` throughput ratios (`hillclimb/score.py <ab.sh output dir>`).
+
+## Summary
+
+| Experiment | Verdict | JVM score | Native score |
+|---|---|---|---|
+| E1 skip runs of indentation spaces | ACCEPTED 5986e81 | -0.27% | +7.48% |
+
+### Position against the targets
+
+Reference: `1778aced` (before batch 1). It builds with this harness on both platforms.
+
+| Branch at | JVM score | Native score |
+|---|---|---|
+| start (E1, 5986e81), 2 rounds | +10.65% | +11.39% |
+
+Per benchmark at the start (throughput; B/op):
+
+| Benchmark | JVM | JVM B/op | Native | Native B/op |
+|---|---|---|---|---|
+| events cgmes-core | +12.08% | -3.94% | +13.09% | -3.66% |
+| events cgmes-dynamics | +19.31% | -5.25% | +7.11% | -3.79% |
+| events TC57CIM | +7.77% | -4.75% | +7.09% | -3.12% |
+| node cgmes-core | +4.62% | -4.51% | +10.86% | -8.26% |
+| node cgmes-dynamics | +12.03% | -11.09% | +17.87% | -10.17% |
+| node TC57CIM | +8.66% | -10.76% | +12.69% | -9.24% |
+
+On this box the branch is therefore already ahead of the old scores; the deficit seen on Apple Silicon does not show here.
+
+### Noise (A/A, 3 rounds, HEAD against itself)
+
+- JVM: score -0.93% (per round -0.48, +0.20, -2.50); largest |delta| 4.19% (node cgmes-core, "B slower"), the others at most 1.31%.
+- Native: score -2.35% (per round -2.40, -2.09, -2.54); largest |delta| 4.37% (events cgmes-core, "B slower"). The two binaries
+  are byte-identical (same md5) and the bias repeats in every round, so it belongs to the copy of the file, not to drift
+  (probably the physical pages it landed on). **More rounds do not remove it**; a new `ab.sh` run copies the binaries again.
+  A Native score within about ±2.5% is therefore not evidence by itself, whatever the per-benchmark verdicts say.
+
+## Session start
+
+- Branch at 5986e81. `sbt benchmarkNative/nativeLink` works with the library from `~/.ivy2/local`.
+- Green: scalafmtCheckAll, core/test 1099, coreNative/test 1056, yaml-test-suite 402/402 (0 differ/rejected/accepted/crash), CorpusBenchSuite 9/9.
+
+## E1 — Skip runs of indentation spaces at once — ACCEPTED 5986e81
+Hypothesis: (maintainer's experiment) indentation is consumed one character at a time through `peek`/`advance`; a tight scan is cheaper.
+Change: `skipSpaces()` in `Tokenizer.scala`, used by `skipUntilNextToken` and `foldFlowBreak`.
+JVM:    score -0.27%; events core +1.47, dynamics -0.15, TC57 -2.30; node core -0.36, dynamics +0.90, TC57 -1.15 (all overlap); B/op unchanged
+Native: score +7.48%; events core +7.54, dynamics +7.10, TC57 +7.76; node core +8.55, dynamics +9.40, TC57 +4.59 (all B faster); B/op unchanged
+Tests: pass
+Notes: neutral on the JVM here (the laptop's +4-7% does not reproduce on this box), a clear win on Native, about three times the A/A bias.
