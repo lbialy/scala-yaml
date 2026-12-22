@@ -299,7 +299,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
             val e = in.peek(1)
             if (e == '\n' || e == '\r') {
               in.skipCharacter() // skip '\'
-              foldFlowBreak(sb, trimFloor, escaped = true, quoted = true)
+              foldFlowBreak(sb, trimFloor, escaped = true)
               checkNoDocumentMarkerInQuotedScalar()
             } else {
               readEscape(sb)
@@ -310,7 +310,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
             throw ScannerError.from(in.range, "Unterminated double quoted scalar")
           case c =>
             if (in.isNewline) {
-              foldFlowBreak(sb, trimFloor, escaped = false, quoted = true)
+              foldFlowBreak(sb, trimFloor, escaped = false)
               checkNoDocumentMarkerInQuotedScalar()
             } else {
               in.skipCharacter()
@@ -348,7 +348,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
             throw ScannerError.from(in.range, "Unterminated single quoted scalar")
           case c =>
             if (in.isNewline) {
-              foldFlowBreak(sb, 0, escaped = false, quoted = true)
+              foldFlowBreak(sb, 0, escaped = false)
               checkNoDocumentMarkerInQuotedScalar()
             } else {
               in.skipCharacter()
@@ -481,73 +481,12 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
           // reserved indicators: they cannot start a plain scalar (YAML 1.2.2, 5.3)
           throw ScannerError.from(in.range, s"'${c.toChar}' is reserved and cannot start a node")
         } else {
-          val isInFlowCollection = ctx.isInFlowCollection
-
-          // Skips characters of a plain scalar till the end of the current line or the scalar
-          @tailrec
-          def skipLine(): Unit = {
-            val c = in.peek()
-            if (
-              !(c == EOF ||
-                c == ':' && (in.isNextBlankOrEnd ||
-                  isInFlowCollection && Chars.isFlowIndicator(in.peek(1))) ||
-                Chars.isWhite(c) && in.peek(1) == '#' ||
-                c == '.' && in.column == 0 && isDocumentEnd ||
-                c == '-' && in.column == 0 && isDocumentStart ||
-                !ctx.isAllowedSpecialCharacter(c) ||
-                Chars.isBreak(c))
-            ) {
-              in.skipCharacter()
-              // fast path: skip characters that cannot end the scalar or the line
-              val from  = in.offset
-              val limit = str.length
-              var i     = from
-              while (
-                i < limit && {
-                  val ch = str.charAt(i)
-                  if (ch == ' ' || ch == '\t') i + 1 == limit || str.charAt(i + 1) != '#'
-                  else
-                    (ch > ' ' && (ch < '\u007f' || ch > '\u009f' && ch < '\ufffe')) && ch != ':' &&
-                    !(isInFlowCollection && (ch == ',' || ch == ']' || ch == '}'))
-                }
-              ) i += 1
-              in.skipInLine(i - from)
-              skipLine()
-            }
-          }
-
-          @tailrec
-          def readLines(sb: java.lang.StringBuilder): String = {
-            val breakAt   = in.offset
-            val breakLine = in.line
-            foldFlowBreak(sb, 0, escaped = false, commentEnds = true)
-            // a comment, a document marker or less indentation ends the scalar
-            if (in.column > ctx.indent && !in.isEnd && in.peek() != '#') {
-              val from = in.offset
-              skipLine()
-              sb.append(str, from, in.offset)
-              if (in.isNewline) readLines(sb)
-              else sb.toString
-            } else {
-              // the empty lines after the scalar were passed over to see whether it goes on
-              if (comments) recordConsumedBlankLines(breakAt, breakLine)
-              sb.toString
-            }
-          }
-
-          def readScalar(): String = {
-            val from = in.offset
-            skipLine()
-            if (in.isNewline) readLines(new java.lang.StringBuilder().append(str, from, in.offset))
-            else str.substring(from, in.offset)
-          }
-
           val offset = in.offset
           val line   = in.line
           val column = in.column
           val scalarToken =
             new Token(
-              Scalar(readScalar().trim, ScalarStyle.Plain),
+              Scalar(scanPlainScalar(), ScalarStyle.Plain),
               in.rangeFrom(offset, line, column)
             )
           appendKeyToken(queue, scalarToken)
@@ -555,6 +494,101 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
           if (in.line != line) ctx.allowKeys()
         }
     }
+  }
+
+  /**
+   * The value of a plain scalar; the cursor is on its first character and ends after it. A scalar
+   * that ends with its line has also consumed the line break and the empty lines after it, which
+   * had to be passed over to see whether it goes on. Most scalars are on one line: those are cut
+   * out of the input, without a builder.
+   */
+  private def scanPlainScalar(): String = {
+    val from = in.offset
+    skipPlainLine()
+    val end = trimmedEnd(from, in.offset)
+    if (!in.isNewline) str.substring(from, end)
+    else {
+      var breakAt    = in.offset
+      var breakLine  = in.line
+      var emptyLines = skipFlowBreak(quoted = false)
+      if (!continuesPlain) {
+        if (comments) recordConsumedBlankLines(breakAt, breakLine)
+        str.substring(from, end)
+      } else {
+        val sb = new java.lang.StringBuilder
+        sb.append(str, from, end)
+        while ({
+          val lineFrom = in.offset
+          skipPlainLine()
+          val lineEnd = trimmedEnd(lineFrom, in.offset)
+          // nothing: an indicator, such as the `:` of a value, comes right at the start of the line
+          if (lineEnd > lineFrom) {
+            if (emptyLines == 0) sb.append(' ') else appendLineFeeds(sb, emptyLines)
+            sb.append(str, lineFrom, lineEnd)
+          }
+          in.isNewline && {
+            breakAt = in.offset
+            breakLine = in.line
+            emptyLines = skipFlowBreak(quoted = false)
+            continuesPlain || {
+              if (comments) recordConsumedBlankLines(breakAt, breakLine)
+              false
+            }
+          }
+        }) {}
+        sb.toString
+      }
+    }
+  }
+
+  // after a line break in a plain scalar: a comment or less indentation ends it
+  private def continuesPlain: Boolean =
+    in.column > ctx.indent && !in.isEnd && in.peek() != '#'
+
+  // `until` without the white space before it (not below `from`)
+  private def trimmedEnd(from: Int, until: Int): Int = {
+    var end = until
+    while (end > from && Chars.isWhite(str.charAt(end - 1))) end -= 1
+    end
+  }
+
+  // Skips characters of a plain scalar till the end of the current line or the scalar
+  private def skipPlainLine(): Unit = {
+    val isInFlowCollection = ctx.isInFlowCollection
+
+    @tailrec
+    def skipLine(): Unit = {
+      val c = in.peek()
+      if (
+        !(c == EOF ||
+          c == ':' && (in.isNextBlankOrEnd ||
+            isInFlowCollection && Chars.isFlowIndicator(in.peek(1))) ||
+          Chars.isWhite(c) && in.peek(1) == '#' ||
+          c == '.' && in.column == 0 && isDocumentEnd ||
+          c == '-' && in.column == 0 && isDocumentStart ||
+          !ctx.isAllowedSpecialCharacter(c) ||
+          Chars.isBreak(c))
+      ) {
+        in.skipCharacter()
+        // fast path: skip characters that cannot end the scalar or the line
+        val from  = in.offset
+        val limit = str.length
+        var i     = from
+        while (
+          i < limit && {
+            val ch = str.charAt(i)
+            if (ch == ' ' || ch == '\t') i + 1 == limit || str.charAt(i + 1) != '#'
+            else
+              (ch > ' ' && (ch < '\u007f' || ch > '\u009f' && ch < '\ufffe')) && ch != ':' &&
+              !(isInFlowCollection && (ch == ',' || ch == ']' || ch == '}'))
+          }
+        ) i += 1
+        in.skipInLine(i - from)
+        skipLine()
+      }
+    }
+
+    skipLine()
   }
 
   /** The cursor is on a `?` or a `:` that starts an entry: a deeper one starts a block mapping. */
@@ -1097,10 +1131,8 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
   }
 
   /**
-   * Flow line folding (YAML 1.2.2, 6.5), shared by plain, single-quoted and double-quoted
-   * scalars (`commentEnds`: a `#` line ends the scalar instead of being content). The cursor is on a
-   * line break inside the scalar. The white space that ended the
-   * line is dropped from `sb` (but not below `trimFloor`: what an escape produced stays), the break
+   * Flow line folding (YAML 1.2.2, 6.5) of single-quoted and double-quoted scalars. The cursor is
+   * on a line break inside the scalar. The white space that ended the line is dropped from `sb` (but not below `trimFloor`: what an escape produced stays), the break
    * and the empty lines after it are consumed together with the indentation of the first
    * non-empty line, and the result is one space (no empty line) or one `\n` per empty line. An
    * escaped break (`\` before it) is not content: it yields no space, and the white space before
@@ -1109,21 +1141,30 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
   private def foldFlowBreak(
       sb: java.lang.StringBuilder,
       trimFloor: Int,
-      escaped: Boolean,
-      commentEnds: Boolean = false,
-      quoted: Boolean = false
+      escaped: Boolean
   ): Unit = {
     if (!escaped) {
       var end = sb.length
       while (end > trimFloor && Chars.isWhite(sb.charAt(end - 1))) end -= 1
       sb.setLength(end)
     }
+    val emptyLines = skipFlowBreak(quoted = true)
+    if (emptyLines == 0) {
+      if (!escaped) sb.append(' ')
+    } else appendLineFeeds(sb, emptyLines)
+  }
+
+  /**
+   * Consumes a line break inside a scalar in flow style, the empty lines after it and the
+   * indentation of the first line that is not empty; returns the number of empty lines.
+   */
+  private def skipFlowBreak(quoted: Boolean): Int = {
     in.skipCharacter() // the line break
     var emptyLines = 0
     var continue   = true
     while (continue) {
       skipSpaces()
-      if (in.peek() == '\t') checkTabIndent(allowComment = commentEnds)
+      if (in.peek() == '\t') checkTabIndent(allowComment = !quoted)
       if (in.isWhite) in.skipCharacter()
       else if (in.isNewline) {
         emptyLines += 1
@@ -1137,15 +1178,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
         "The lines of a multi-line quoted scalar must be indented more than the enclosing block"
       )
     }
-    if (emptyLines == 0) {
-      if (!escaped) sb.append(' ')
-    } else {
-      var i = 0
-      while (i < emptyLines) {
-        sb.append('\n')
-        i += 1
-      }
-    }
+    emptyLines
   }
 
   /** Skips a run of spaces (never a line break) at the cursor. */
