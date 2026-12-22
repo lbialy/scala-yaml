@@ -1,4 +1,4 @@
-# Box: scala-yaml parser correctness loop
+# Box: scala-yaml parser correctness loop, batch 2
 
 You work autonomously on a remote box. The mission and its rules are in `~/docs/BRIEF.md`: read it first, and follow its security rules above everything else.
 

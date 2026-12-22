@@ -309,6 +309,43 @@ Each default is documented in the scaladoc and the docs site. The behaviour chan
 
 - **Enums and sealed families of case objects are written as their names by default** (`YamlConfig.withEnumAsStrings` becomes the default). That fixes the data loss in [TODO.md](TODO.md). The change belongs on the `hearth-derivation` branch, not in the parser work.
 
+### Batch 2 (taken on 2026-12-22)
+
+State at the start of batch 2 (`main` after the batch-1 merge): **354 of 402 suite cases pass**, 9 produce the wrong events, 37 reject valid input, 2 accept invalid input, none crash. Every failing case is in group B (8) or D (40). The goal of batch 2 is all of them, plus the items below.
+
+**Tags.**
+
+- A verbatim tag is its content: `!<tag:yaml.org,2002:str>` is the URI `tag:yaml.org,2002:str`, `!<!bar>` is the local tag `!bar`. The parser emits the resolved tag (as `test.event` expects), never the `!<…>` wrapper.
+- `!!name` and `%TAG` handles resolve to the full URI in the parser. A URI in the core schema (`Tag.coreSchemaValues`) becomes a `CoreSchemaTag`; every other URI, including the YAML 1.1 types (`binary`, `set`, `omap`, `pairs`, `timestamp`, `merge`), becomes `CustomTag(uri)`. `Tag`'s shape does not change.
+- The printer writes the shortest form that reads back as the same URI: `!!name` for `tag:yaml.org,2002:name`, a local tag (`!foo`) as written, any other URI as `!<uri>`.
+- The non-specific tag `!` is resolved by the composer to `str` on a scalar, `seq` on a sequence and `map` on a mapping, whatever the scalar's value (`! 12` is the string `12`). The events keep `<!>`.
+- The composer keeps the tag written on a collection (`!!set {a, b}` is a `MappingNode` tagged `tag:yaml.org,2002:set`; `!foo [1]` keeps `!foo`). Untagged collections keep `seq`/`map`.
+- Decoding into `Any` (and every decoder that matches on `Tag.map`/`Tag.seq`) falls back to the node's shape when a collection carries another tag and no constructor is registered for it in `LoadSettings`. That keeps 0.3.x behaviour, where the composer dropped such tags.
+
+**Keys.**
+
+- Explicit keys (`? k`), collections as keys (block and flow), and empty keys (`: v`, `{ : v }`) are all supported, following the YAML 1.2.2 productions. An empty key composes to the empty null scalar (`ScalarNode("", !!null)`), as an empty value does.
+- Duplicate-key detection applies to every key, including collections and the empty key (`: a⏎: b` has a duplicate key under the default policy; the suite compares events, so the case still passes).
+- The printer writes a non-scalar key with `?` in block style and in flow position when the collection is written in flow; both read back.
+
+**Documents.**
+
+- An empty or comment-only stream (zero documents): `parseYaml` returns `Right(ScalarNode("", !!null))`; with comments on, the comments of the stream are in that node's presentation, so a comment-only file round-trips. `parseManyYamls` returns `Nil` (the comments of a comment-only stream are dropped there; document it).
+- `%YAML 1.x` with x > 2 is parsed as 1.2 without a warning (documented; there is no warning channel). `%YAML` with a major version other than 1 is an error. Two `%YAML` directives for one document are an error.
+
+**Merge keys** (`<<`), on by default, off with `ParseSettings.withMergeKeys(false)`:
+
+- The value of `<<` is an alias to a mapping, an inline mapping, or a sequence of those. Anything else is an error.
+- A key written in the mapping wins over a merged one, wherever it stands. In `<<: [*a, *b]` the earlier mapping wins. Merged keys never count as duplicates; two explicit `<<` in one mapping is a duplicate key.
+- **Order:** merged entries come first, in the order of the merged mappings, then the mapping's own entries in source order (as PyYAML, SnakeYAML and Jackson). The spec (the YAML 1.1 merge type) leaves order open.
+- A merge key is a plain `<<` or one tagged `!!merge`; a quoted `"<<"` is an ordinary key. Merging counts against the alias limit like any alias.
+- The result is the expanded mapping. Printing a node built by a merge writes the expanded entries; the printer does not reconstruct `<<` (documented; faithful iso inputs avoid `<<`).
+- With merge keys off, `<<` is an ordinary string key.
+
+**Printing.** A new `PrintSettings`, built like `ParseSettings` (a `final class` with `withX` methods and `PrintSettings.default`), passed as an implicit parameter with a default to `Node.asYaml` and `T.asYaml`. Its first option, `withSourceStyle(on: Boolean)` (default on), chooses between writing a parsed node in its source style (presentation, comments) and the 0.3.x output (block collections, plain scalars where they read back, no comments).
+
+**Comments.** Fix the batch-1 limits: a comment before the first `---` is written before it; blank lines at the start and end of a document and between documents are kept; comment-only streams round-trip (above).
+
 ## Roadmap
 
 The parser and composer are small and mostly sound. Their problems are specific: no explicit or collection keys, no end-of-stream check, recursion, the empty-node tag. Those are each a focused change.
