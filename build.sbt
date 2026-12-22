@@ -1,5 +1,6 @@
 import BuildHelper.*
 import com.typesafe.tools.mima.core.*
+import scala.scalanative.build.Mode
 
 def scala3Version        = "3.3.9"
 def scala2Version        = "2.13.18"
@@ -133,3 +134,17 @@ lazy val benchmark = project
     Compile / doc / sources := Seq.empty
   )
   .enablePlugins(NoPublishPlugin)
+
+// The JMH benchmarks of `benchmark/` on Scala Native, run by SMH (see perf/README.md, "Scala Native").
+lazy val benchmarkNative = project
+  .in(file("benchmark-native"))
+  .enablePlugins(ScalaNativePlugin, NoPublishPlugin)
+  .dependsOn(core.native)
+  .settings(
+    crossScalaVersions                                := Seq(scala3Version),
+    libraryDependencies += "io.github.wojciechmazur" %%% "microbench" % "1.0.2-83744bb",
+    Compile / unmanagedSourceDirectories += (benchmark / baseDirectory).value / "src" / "main" / "scala",
+    Compile / unmanagedResourceDirectories += (benchmark / baseDirectory).value / "src" / "main" / "resources",
+    nativeConfig ~= (_.withMode(Mode.releaseFull).withEmbedResources(true)),
+    Compile / doc / sources := Seq.empty
+  )

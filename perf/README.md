@@ -90,6 +90,59 @@ A mismatch is a signal for review. The loop must not regenerate digests to make 
 
 `benchmark/test` reads the formatter from `integration-tests` via `benchmark.dependsOn(integration % "test->compile")` in `build.sbt`. That dependency compiles on Scala 3. The formatter was not copied.
 
+## Scala Native
+
+The gate measures the JVM only. The same `benchmark/` sources run on Scala Native in the project
+`benchmarkNative` (directory `benchmark-native/`), through SMH, the Scala MicroBenchmark Harness
+(https://github.com/WojciechMazur/scala-benchmark). SMH provides the `org.openjdk.jmh` annotations on
+Native and derives each benchmark's harness at compile time. It takes JMH's command-line options and
+writes JMH's JSON. `-prof gc` reports `gc.alloc.rate.norm` (B/op), `gc.count` and `gc.time`. On Linux,
+`-prof perfnorm` (needs `perf`) and `-prof stack` also work. The binary is built in `release-full`
+mode with resources embedded:
+
+```bash
+sbt benchmarkNative/nativeLink        # about 35 s
+benchmark-native/target/scala-3.3.9/benchmarknative -f 2 -wi 3 -i 5 -prof gc CorpusBench
+sbt "benchmarkNative/run -f 1 -wi 3 -i 5 -prof gc CorpusBench"
+```
+
+The `CommonParams` JVM flags are ignored on Native, with a warning.
+
+The profilers are not in SMH 1.0.1, the latest release. The build uses `1.0.2-83744bb`, published
+locally from commit `83744bb` of that repository. Publish it with sbt 2 (the repository pins it):
+
+```bash
+git clone https://github.com/WojciechMazur/scala-benchmark && cd scala-benchmark && git checkout 83744bb
+sbt 'set ThisBuild / version := "1.0.2-83744bb"' interfaceNative/publishLocal runtimeNative/publishLocal microbenchNative/publishLocal
+```
+
+That commit is built with Scala Native 0.5.14, so `project/plugin.sbt` uses 0.5.14. Only tasks of
+`benchmarkNative` resolve the library. `core/test`, `coreNative/test` and the gate do not need it.
+
+## A/B comparisons
+
+The gate's 10% throughput threshold catches regressions. It cannot see the 1-5% steps of an
+optimisation. `perf/ab.sh` compares the working tree (B) with any commit (A) more finely, on either
+platform:
+
+```bash
+perf/ab.sh --platform jvm    --ref <commit> [--rounds 3] [--bench CorpusBench] [--jmh "-f 1 -wi 4 -i 5 -w 1s -r 1s -prof gc"]
+perf/ab.sh --platform native --ref <commit> [--rounds 3]
+```
+
+Side A is the commit's `core/` built with this tree's harness (`build.sbt`, `project/`, `benchmark/`,
+`benchmark-native/`), in the worktree `/tmp/scala-yaml-ab/ref-<sha>`. Only `core/` differs between
+the sides. Runs alternate A B A B, which cancels slow drift. Native links both binaries once and then
+runs them alternately. `perf/ab_compare.py` prints per benchmark:
+
+- the mean ops/s of each side and the delta
+- B/op of each side
+- `B faster` when every B run beat every A run, `B slower` when every B run lost to every A run,
+  `overlap` otherwise
+
+Output goes to `perf/out/ab/<time>-<platform>/`, which holds `summary.txt`, the JSON of every run and
+the logs. `ab.sh` takes the same machine-wide lock as the gate.
+
 ## Files the loop must not edit
 
 `perf/PROTECTED`:
