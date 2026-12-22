@@ -221,17 +221,19 @@ class CommentSuite extends munit.FunSuite {
     assert(comments(key(n, 2)).isEmpty, "the empty line in the scalar is content")
   }
 
-  test("rule 4: blank lines at the start and at the end of a document are dropped") {
+  test("rule 4: blank lines at the start and at the end of a document are kept") {
     val n = parse("\n\n# first\n\na: 1\n\n\n")
-    assertEquals(block(key(n, 0)), List("# first", "<blank>"))
-    assert(end(n).isEmpty)
-    val plainStart = parse("\n\na: 1\n")
-    assert(comments(key(plainStart, 0)).isEmpty)
+    assertEquals(block(key(n, 0)), List("<blank>", "<blank>", "# first", "<blank>"))
+    assertEquals(end(n), List("<blank>", "<blank>"))
+    assertEquals(block(key(parse("\na: 1\n"), 0)), List("<blank>"))
+    val docs = parseMany("a: 1\n\n---\n\nb: 2\n")
+    assertEquals(end(docs(0)), List("<blank>"))
+    assertEquals(block(key(docs(1), 0)), List("<blank>"))
   }
 
   test("rule 4: a blank line between the last entry and an end comment is kept in front of it") {
     val n = parse("a: 1\n\n# end\n\n")
-    assertEquals(end(n), List("<blank>", "# end"))
+    assertEquals(end(n), List("<blank>", "# end", "<blank>"))
   }
 
   test(
@@ -289,6 +291,8 @@ class CommentSuite extends munit.FunSuite {
   test("rule 5: comments after the last document marker are end comments of the last document") {
     val docs = parseMany("a: 1\n...\n# last\n")
     assertEquals(end(docs.last), List("# last"))
+    // parseYaml reads the same document
+    assertEquals(end(parse("a: 1\n...\n# last\n")), List("# last"))
   }
 
   test("rule 5: the document markers of the root are still reported with comments around") {
@@ -440,8 +444,18 @@ class CommentSuite extends munit.FunSuite {
     assert(on.toString.contains("comments = true"), on.toString)
   }
 
-  test("a document made only of comments and blank lines has no node") {
-    assert(parseYaml("# only a comment\n\n")(on).isLeft)
+  test("a stream of comments and blank lines only: an empty node that carries them") {
+    val n = parse("# only a comment\n\n# another\n")
+    assertEquals(n, ScalarNode("", Tag.nullTag): Node)
+    assertEquals(block(n), List("# only a comment", "<blank>", "# another"))
+    assertEquals(parseMany("# only a comment\n"), Nil)
+  }
+
+  test("an empty document takes the comments around it") {
+    val n = parse("# before\n---\n# in\n...\n# after\n")
+    assertEquals(n, ScalarNode("", Tag.nullTag): Node)
+    assertEquals(block(n), List("# before", "# in"))
+    assertEquals(end(n), List("# after"))
   }
 
   test(

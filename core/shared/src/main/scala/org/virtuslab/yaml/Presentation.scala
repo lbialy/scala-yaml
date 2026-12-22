@@ -99,7 +99,16 @@ object CommentKind {
  *    inline comment the distance from the end of the node says how it was spaced). 0 for a blank
  *    line.
  */
-final class Comment(val kind: CommentKind, val text: String, val column: Int) {
+final class Comment private[yaml] (
+    val kind: CommentKind,
+    val text: String,
+    val column: Int,
+    // Written outside the markers of its document: before its `---`, or after the last `...` of
+    // the stream. The printer puts it back there; equality ignores it.
+    private[yaml] val outside: Boolean
+) {
+  def this(kind: CommentKind, text: String, column: Int) = this(kind, text, column, false)
+
   def isBlankLine: Boolean = kind eq CommentKind.BlankLine
 
   override def equals(other: Any): Boolean = other match {

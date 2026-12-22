@@ -45,6 +45,10 @@ class KeyFuzzSuite extends munit.FunSuite {
     "\n# c\n",
     "\n  # c\n",
     "\n\n",
+    "\n---\n",
+    "\n...\n",
+    "--- ",
+    "|+\n",
     "|\n",
     ">-\n",
     "a: ",
@@ -60,6 +64,22 @@ class KeyFuzzSuite extends munit.FunSuite {
   private def generate(r: Random): String = {
     val n = 1 + r.nextInt(12)
     (1 to n).map(_ => pieces(r.nextInt(pieces.length))).mkString
+  }
+
+  // the comments of a tree, without blank lines, each shared node once
+  private def commentsIn(root: Node): Int = {
+    val seen = new java.util.IdentityHashMap[Node, java.lang.Boolean]
+    def go(n: Node): Int =
+      if (seen.put(n, java.lang.Boolean.TRUE) ne null) 0
+      else {
+        val c = n.presentation.comments
+        (c.block ++ c.inline.toList ++ c.end).count(!_.isBlankLine) + (n match {
+          case m: Node.MappingNode  => m.mappings.iterator.map { case (k, v) => go(k) + go(v) }.sum
+          case s: Node.SequenceNode => s.nodes.iterator.map(go).sum
+          case _                    => 0
+        })
+      }
+    go(root)
   }
 
   private def check(seed: Long, count: Int): Unit = {
@@ -82,6 +102,8 @@ class KeyFuzzSuite extends munit.FunSuite {
               case Left(e) => show("printed form does not parse", "--- printed", printed, e.msg)
               case Right(again) =>
                 if (again != node) show("reads back different", "--- printed", printed)
+                else if (comments && commentsIn(again) != commentsIn(node))
+                  show("comments are lost or repeated", "--- printed", printed)
                 else if (!comments && again.asYaml != printed)
                   show("printing is not stable", "--- printed", printed, "--- again", again.asYaml)
             }

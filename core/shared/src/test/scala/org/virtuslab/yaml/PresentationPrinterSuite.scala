@@ -85,6 +85,60 @@ class PresentationPrinterSuite extends munit.FunSuite {
     same("a: 1\n# the end\n")
   }
 
+  test("comments before the first --- and after the last ... stay outside of them") {
+    same("# header\n\n---\n# first\na: 1\n")
+    same("# header\n---\n[a, b]\n")
+    same("# header\n---\n- a: 1\n")
+    same("# header\n---\n")
+    same("a: 1\n# inside\n...\n# after\n\n")
+    // without the marker they are ordinary comments of the first node
+    val root = parse("# header\n---\na: 1\n") match {
+      case m: Node.MappingNode => Node.MappingNode(m.mappings.toSeq: _*)
+      case other               => fail(other.toString)
+    }
+    assertEquals(root.asYaml, "# header\na: 1\n")
+  }
+
+  test("blank lines at the start and at the end of a document are kept") {
+    same("\n\na: 1\n\n")
+    same("\n- a\n\n\n")
+    same("---\n\na: 1\n\n...\n")
+    same("a: |\n  text\n\n\n")
+  }
+
+  test("a blank line does not become part of a |+ scalar before it") {
+    same("a: |+\n  x\n\nb: 2\n")
+    // the merge entry, which stood between the two, is gone
+    val merged = parse("k: |+\n  x\n\n<<: {a: 1}\n\nb: 2\n")
+    assertEquals(parse(merged.asYaml), merged)
+  }
+
+  test("a stream without documents") {
+    List("", "\n", "# only\n", "  # c\n\n\n# d\n".trim + "\n").foreach(same(_))
+    assertEquals(parse("", ParseSettings.default).asYaml, "")
+    assertEquals(parse("# c\n", ParseSettings.default).asYaml, "")
+  }
+
+  test("comments around and inside a flow collection written in block style are kept") {
+    val text    = "# before\na:\n  # own\n  [x, # one\n   y] # after\nb: 2\n"
+    val printed = parse(text).asYaml
+    List("# before", "# own", "# one", "# after").foreach(c => assert(printed.contains(c), printed))
+    assertEquals(parse(printed), parse(text))
+    val root = parse("# own\n[x, # one\n y] # after\n").asYaml
+    List("# own", "# one", "# after").foreach(c => assert(root.contains(c), root))
+  }
+
+  test("a root in flow style stays so with comments and blank lines after it") {
+    same("[a, b]\n\n")
+    same("{a: 1} # c\n# end\n")
+    same("# c\n---\n\n{a: 1}\n\n...\n# end\n")
+  }
+
+  test("comments before an empty collection are kept") {
+    same("# c\n[]\n")
+    same("- a\n# c\n- {} # d\n")
+  }
+
   test("comments before a compact sequence element are written before its dash") {
     same("- # c\n  a: 1\n".replace("- # c\n  a: 1\n", "# c\n- a: 1\n"))
   }

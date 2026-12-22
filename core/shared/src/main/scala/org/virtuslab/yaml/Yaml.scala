@@ -12,7 +12,11 @@ import scala.annotation.tailrec
 package object yaml {
 
   /**
-    * Parse YAML from the given string.
+    * Parse YAML from the given string, which holds one document.
+    *
+    * An input without a document (empty, or only comments and blank lines) is an empty node with
+    * the value null, `ScalarNode("", Tag.nullTag)`, as an empty document is. With
+    * [[ParseSettings.withComments]] on, that node carries the comments of the input.
     */
   def parseYaml(str: String)(implicit
       parseSettings: ParseSettings = ParseSettings.default
@@ -51,6 +55,9 @@ package object yaml {
       }
 
   /** Parse multiple YAML documents from the given string.
+    *
+    * An input without a document (empty, or only comments and blank lines) gives `Nil`; its
+    * comments are dropped, also with [[ParseSettings.withComments]] on.
     */
   def parseManyYamls(str: String)(implicit
       parseSettings: ParseSettings = ParseSettings.default

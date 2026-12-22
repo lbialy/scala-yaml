@@ -24,6 +24,8 @@ class FaithfulIsoSuite extends munit.FunSuite {
   }
 
   private def parsed(text: String): List[Node] = parseManyYamls(text)(on) match {
+    // a stream without documents: only parseYaml has a node for its comments
+    case Right(Nil)  => List(parseYaml(text)(on).fold(e => fail(e.msg), identity))
     case Right(docs) => docs
     case Left(err)   => fail(s"parse failed: ${err.msg}")
   }
@@ -90,6 +92,8 @@ object FaithfulIsoSuite {
     "github-workflow.yaml",
     "gitlab-ci.yml",
     "openapi.yaml",
-    "styles.yaml"
+    "styles.yaml",
+    "documents.yaml",
+    "comments-only.yaml"
   )
 }

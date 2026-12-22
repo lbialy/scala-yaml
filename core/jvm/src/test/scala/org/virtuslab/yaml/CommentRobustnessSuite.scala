@@ -86,6 +86,23 @@ class CommentRobustnessSuite extends munit.FunSuite {
     roots.map(go).sum
   }
 
+  test("the comment-only suite cases round-trip through parseYaml") {
+    val root = repoRoot.getOrElse(fail("repository root not found"))
+    val only = CommentRobustnessSuite.noNodeToHoldThem.map(_.takeWhile(_ != ':'))
+    val in   = inputs(root).toMap
+    only.foreach { id =>
+      def parse(text: String) = parseYaml(text)(on).fold(e => fail(s"[$id] ${e.msg}"), identity)
+      val node                = parse(in(id))
+      assertEquals(node, ScalarNode("", Tag.nullTag): Node, id)
+      assertEquals(count(List(node)), 1, id)
+      val printed = node.asYaml
+      val again   = parse(printed)
+      assertEquals(again, node, id)
+      assertEquals(count(List(again)), 1, id)
+      assertEquals(again.asYaml, printed, id)
+    }
+  }
+
   test("comments on: same nodes as comments off, no comment lost (suite cases and corpus)") {
     val root = repoRoot.getOrElse(fail("repository root not found"))
     val all  = inputs(root)

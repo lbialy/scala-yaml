@@ -1,0 +1,41 @@
+# Licensed under the Apache License 2.0.
+# This header is above the first marker.
+
+---
+
+# the first document
+kind: ConfigMap
+data:
+  script: |
+    echo one
+
+    echo two
+
+# about the last key
+last: true
+
+---
+
+kind: Service
+
+# the end of the second document
+
+---
+# two blank lines follow the root
+
+
+- a
+- b: 1
+
+  # the end of the element
+...
+
+# between the documents
+
+---
+kind: List
+items: []
+
+...
+# after the last marker
+

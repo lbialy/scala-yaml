@@ -3,6 +3,7 @@ package org.virtuslab.yaml.internal.dump.present
 import scala.annotation.{switch, tailrec}
 import scala.collection.mutable
 import org.virtuslab.yaml.Comment
+import org.virtuslab.yaml.Comments
 import org.virtuslab.yaml.CoreSchemaTag
 import org.virtuslab.yaml.CustomTag
 import org.virtuslab.yaml.Tag
@@ -36,6 +37,22 @@ object PresenterImpl extends Presenter {
     var hoisted: EventKind = null
     // the inline comment of a key, written at the end of the line of its entry
     var keyInline: Option[Comment] = None
+    // where a block scalar with `+` ended last: empty lines after it would belong to it
+    var openEnd = -1
+
+    lazy val all = settleFlowComments(events.toList)
+    lazy val explicitStart = all.headOption.exists {
+      case d: DocumentStart => d.explicit
+      case _                => false
+    }
+    lazy val explicitEnd = all.lastOption.exists {
+      case d: DocumentEnd => d.explicit
+      case _              => false
+    }
+    lazy val content = all.dropWhile(_.isInstanceOf[DocumentStart])
+    // the root node, and the first node in it that has a line of its own
+    lazy val root: EventKind     = content.headOption.orNull
+    lazy val rootLeaf: EventKind = firstLeaf(content)
 
     def spaces(n: Int): Unit = {
       var k = n
@@ -64,6 +81,8 @@ object PresenterImpl extends Presenter {
     // own-line comments and blank lines, at column `at`; the cursor is at the start of a line
     def writeLines(cs: List[Comment], at: Int): Unit = {
       var rest = cs
+      // a blank line would become part of the value of a `|+` scalar that has just ended
+      if (sb.length() == openEnd) while (rest.nonEmpty && rest.head.isBlankLine) rest = rest.tail
       while (rest.nonEmpty) {
         val c = rest.head
         if (c.isBlankLine) sb.append(newline)
@@ -76,6 +95,19 @@ object PresenterImpl extends Presenter {
     }
 
     def comments(metadata: NodeEventMetadata) = metadata.presentation.comments
+
+    // The comments before a node, without those that were written before the `---` already.
+    def blockOf(e: EventKind): List[Comment] = {
+      val block = comments(metadataOf(e)).block
+      if (explicitStart && ((e eq root) || (e eq rootLeaf))) block.filterNot(_.outside) else block
+    }
+
+    // The comments after a leaf or a closed collection; at the root, without those that come after
+    // the `...`. `metadata` is that of a node that is not on the stack (any more).
+    def endOf(metadata: NodeEventMetadata): List[Comment] = {
+      val end = comments(metadata).end
+      if (explicitEnd && stack.isEmpty) end.filterNot(_.outside) else end
+    }
 
     def metadataOf(e: EventKind): NodeEventMetadata = e match {
       case s: Scalar        => s.metadata
@@ -130,10 +162,66 @@ object PresenterImpl extends Presenter {
       (out.toList, rest)
     }
 
-    // a flow collection is written in one line, so it cannot hold comments of its own
-    def flowable(tree: List[EventKind]): Boolean =
-      comments(metadataOf(tree.head)).end.isEmpty &&
+    // A flow collection is written in one line, so it cannot hold comments. The end comments of
+    // the root may be the ones after the document: they are written after it.
+    def flowable(tree: List[EventKind], isRoot: Boolean = false): Boolean =
+      (isRoot || comments(metadataOf(tree.head)).end.isEmpty) &&
         tree.tail.forall(e => comments(metadataOf(e)).isEmpty)
+
+    def withComments(e: EventKind, change: Comments => Comments): EventKind = {
+      def moved(m: NodeEventMetadata) =
+        m.copy(presentation = m.presentation.withComments(change(m.presentation.comments)))
+      e match {
+        case s: Scalar        => s.copy(metadata = moved(s.metadata))
+        case m: MappingStart  => m.copy(metadata = moved(m.metadata))
+        case q: SequenceStart => q.copy(metadata = moved(q.metadata))
+        case other            => other
+      }
+    }
+
+    // A flow collection that has to be written in block style has no line of its own any more: the
+    // comments before it go to the first node in it that can have them, the one after its bracket
+    // becomes an end comment.
+    def settleFlowComments(events: List[EventKind]): List[EventKind] = {
+      def hasOwn(e: EventKind) = isFlow(e) && {
+        val c = comments(metadataOf(e))
+        c.block.nonEmpty || c.inline.isDefined
+      }
+      if (!events.exists(hasOwn)) events
+      else {
+        val es    = events.toArray
+        val first = es.indexWhere(!_.isInstanceOf[DocumentStart])
+        var i     = 0
+        while (i < es.length) {
+          if (hasOwn(es(i))) {
+            val rest = es.toList.drop(i)
+            val tree = subtree(rest)._1
+            if (!isEmptyCollection(rest) && !flowable(tree, isRoot = i == first)) {
+              val own = comments(metadataOf(es(i)))
+              val to = tree.tail.indexWhere {
+                case _: Scalar => true
+                case e         => isFlow(e)
+              }
+              if (to >= 0) {
+                es(i + 1 + to) =
+                  withComments(es(i + 1 + to), c => c.withBlock(own.block ::: c.block))
+              }
+              es(i) = withComments(
+                es(i),
+                c => {
+                  val before = if (to >= 0) Nil else own.block
+                  val after =
+                    if (i == first) own.inline.toList ::: c.end else c.end ::: own.inline.toList
+                  Comments(e = before ::: after)
+                }
+              )
+            }
+          }
+          i += 1
+        }
+        es.toList
+      }
+    }
 
     @tailrec
     def serializeNode(events: List[EventKind]): List[EventKind] = events match {
@@ -144,10 +232,11 @@ object PresenterImpl extends Presenter {
             else {
               val c    = comments(s.metadata)
               val bare = isBareEmpty(s)
-              leafPrefix(c.block, head, space = !bare)
+              leafPrefix(blockOf(s), head, space = !bare)
               if (!bare) serializeScalar(s)
-              endLine(c.inline)
-              writeLines(c.end, indent)
+              // an empty document is nothing at all, not an empty line
+              if (!(bare && stack.isEmpty && c.inline.isEmpty)) endLine(c.inline)
+              writeLines(endOf(s.metadata), indent)
             }
             tail
           // Empty collections have no block form, so write them in flow style
@@ -157,14 +246,14 @@ object PresenterImpl extends Presenter {
             endLine()
             tail
           case m: MappingStart if tail.headOption.contains(MappingEnd) =>
-            serializeEmptyCollection("{}", m.metadata)
+            serializeEmptyCollection("{}", m, m.metadata)
             tail.tail
           case s: SequenceStart if tail.headOption.contains(SequenceEnd) =>
-            serializeEmptyCollection("[]", s.metadata)
+            serializeEmptyCollection("[]", s, s.metadata)
             tail.tail
-          case m: MappingStart if m.flow && flowable(subtree(events)._1) =>
+          case m: MappingStart if m.flow && flowable(subtree(events)._1, stack.isEmpty) =>
             serializeFlow(events, m.metadata)
-          case s: SequenceStart if s.flow && flowable(subtree(events)._1) =>
+          case s: SequenceStart if s.flow && flowable(subtree(events)._1, stack.isEmpty) =>
             serializeFlow(events, s.metadata)
           case m: MappingStart =>
             hoistBlockComments(events)
@@ -199,7 +288,7 @@ object PresenterImpl extends Presenter {
       val metadata = metadataOf(events.head)
       val leaf     = firstLeaf(events)
       metadata.presentation.indentation.exists(_ >= 2) && (properties(metadata) eq null) &&
-      ((leaf eq null) || (leaf eq hoisted) || comments(metadataOf(leaf)).block.isEmpty)
+      ((leaf eq null) || (leaf eq hoisted) || blockOf(leaf).isEmpty)
     }
 
     // How far the entries of a block collection are from its parent's: as written, or 2. Only a
@@ -221,7 +310,7 @@ object PresenterImpl extends Presenter {
       if (stack.headOption.exists(_.isInstanceOf[SequenceStart]) && !afterSequence) {
         val leaf = firstLeaf(events)
         if (leaf ne null) {
-          val block = comments(metadataOf(leaf)).block
+          val block = blockOf(leaf)
           if (block.nonEmpty && (leaf ne hoisted)) {
             writeLines(block, indent)
             hoisted = leaf
@@ -258,7 +347,7 @@ object PresenterImpl extends Presenter {
       case head :: tail =>
         head match {
           case s: Scalar =>
-            startKey(comments(s.metadata).block, head)
+            startKey(blockOf(head), head)
             val from = sb.length()
             if (!isBareEmpty(s)) serializeScalar(s, key = true)
             endKey(from, comments(s.metadata).inline)
@@ -275,7 +364,7 @@ object PresenterImpl extends Presenter {
             // a collection written in flow style can be an implicit key: `[a, b]: c`
             val (tree, rest) = subtree(events)
             val c            = comments(metadataOf(head))
-            startKey(c.block, head)
+            startKey(blockOf(head), head)
             val from = sb.length()
             flowNode(tree.toArray, 0)
             endKey(from, c.inline)
@@ -284,7 +373,7 @@ object PresenterImpl extends Presenter {
             // Complex key (e.g. Sequence or Mapping as a key)
             // its first comments go before the `?`, where a comment about the entry is written
             val leaf  = if (isLeaf(events)) head else firstLeaf(events)
-            val block = if (leaf eq null) Nil else comments(metadataOf(leaf)).block
+            val block = if (leaf eq null) Nil else blockOf(leaf)
             startKey(block, leaf)
             if (block.nonEmpty) hoisted = leaf
             sb.append('?')
@@ -330,7 +419,7 @@ object PresenterImpl extends Presenter {
     def closeCollection(): Unit = {
       val start = stack.pop()
       val step  = steps.pop()
-      val end   = comments(metadataOf(start)).end
+      val end   = endOf(metadataOf(start))
       if (end.nonEmpty) {
         // a sequence at the column of its key owns only comments indented more than its dashes
         val atKey = step == 0 && start.isInstanceOf[SequenceStart] &&
@@ -375,24 +464,28 @@ object PresenterImpl extends Presenter {
       else "&" + anchor.get.anchor + " " + tag.get
     }
 
-    def serializeEmptyCollection(flow: String, metadata: NodeEventMetadata): Unit = {
+    def serializeEmptyCollection(
+        flow: String,
+        start: EventKind,
+        metadata: NodeEventMetadata
+    ): Unit = {
       val c = comments(metadata)
-      leafPrefix(c.block, null, space = true)
+      leafPrefix(blockOf(start), start, space = true)
       val props = properties(metadata)
       if (props ne null) sb.append(props).append(' ')
       sb.append(flow)
       endLine(c.inline)
-      writeLines(c.end, indent)
+      writeLines(endOf(metadata), indent)
     }
 
     // A collection in flow style, in one line: `[a, b]`, `{a: 1, b: 2}`.
     def serializeFlow(events: List[EventKind], metadata: NodeEventMetadata): List[EventKind] = {
       val (tree, rest) = subtree(events)
       val c            = comments(metadata)
-      leafPrefix(c.block, events.head, space = true)
+      leafPrefix(blockOf(events.head), events.head, space = true)
       flowNode(tree.toArray, 0)
       endLine(c.inline)
-      writeLines(c.end, indent)
+      writeLines(endOf(metadata), indent)
       rest
     }
 
@@ -477,7 +570,7 @@ object PresenterImpl extends Presenter {
 
     def writeBlockScalar(s: Scalar): Unit = {
       val c = comments(s.metadata)
-      leafPrefix(c.block, s, space = true)
+      leafPrefix(blockOf(s), s, space = true)
       if (s.metadata.anchor.isDefined)
         sb.append('&').append(s.metadata.anchor.get.anchor).append(' ')
       s.metadata.tag match {
@@ -543,7 +636,8 @@ object PresenterImpl extends Presenter {
         sb.append(newline)
         extra -= 1
       }
-      writeLines(c.end, indent)
+      if (chomping == "+") openEnd = sb.length()
+      writeLines(endOf(s.metadata), indent)
     }
 
     // a node written as nothing: `key:` with no value, `-` with no element, `: value` with no key
@@ -725,15 +819,15 @@ object PresenterImpl extends Presenter {
         c >= '\u0080' && c <= '\u009F' || // C1 control block
         c == '\uFFFE' || c == '\uFFFF'
 
-    val all = events.toList
-    all.headOption match {
-      case Some(d: DocumentStart) if d.explicit => sb.append("---").append(newline)
-      case _                                    =>
+    if (explicitStart) {
+      writeLines(comments(metadataOf(root)).block.filter(_.outside), 0)
+      writeLines(comments(metadataOf(rootLeaf)).block.filter(_.outside), 0)
+      sb.append("---").append(newline)
     }
     serializeNode(all)
-    all.lastOption match {
-      case Some(d: DocumentEnd) if d.explicit => sb.append("...").append(newline)
-      case _                                  =>
+    if (explicitEnd) {
+      sb.append("...").append(newline)
+      writeLines(comments(metadataOf(root)).end.filter(_.outside), 0)
     }
     sb.toString
   }

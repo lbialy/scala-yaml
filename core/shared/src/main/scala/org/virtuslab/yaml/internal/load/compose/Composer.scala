@@ -54,8 +54,6 @@ object ComposerImpl extends Composer {
   ) {
     // own-line comments and blank lines seen and not yet given to a node (comments on only)
     var pending: java.util.ArrayList[Held] = null
-    // no node of the current document has been started yet
-    var docFirst: Boolean = true
 
     def getAliases: java.util.HashMap[Anchor, Node] = {
       if (aliases eq null) aliases = new java.util.HashMap[Anchor, Node]
@@ -75,7 +73,12 @@ object ComposerImpl extends Composer {
           settings.comments,
           settings.mergeKeys
         )
-        new Right(finishDocument(ctx, composeNode(ctx)))
+        new Right(
+          if (skipToDocument(ctx)) {
+            val root = finishDocument(ctx, composeNode(ctx))
+            if (ctx.comments) finishStream(ctx, root) else root
+          } else emptyStream(ctx)
+        )
       } catch {
         case err: ComposerError => new Left(err)
         case NonFatal(e)        => new Left(unexpected(e))
@@ -105,7 +108,7 @@ object ComposerImpl extends Composer {
               // comments after the last document are end comments of its root
               if (ctx.comments && out.nonEmpty) {
                 val last = out.remove(out.size - 1)
-                out.addOne(attachEnd(ctx, last))
+                out.addOne(attachStreamEnd(ctx, last))
               }
               out.toList
             case _: EventKind.StreamStart.type | _: EventKind.DocumentEnd =>
@@ -126,6 +129,55 @@ object ComposerImpl extends Composer {
       case err: ComposerError => new Left(err)
       case NonFatal(e)        => new Left(unexpected(e))
     }
+  }
+
+  // Goes to the start of the first document; false when the stream ends without one.
+  @tailrec
+  private def skipToDocument(ctx: Context): Boolean =
+    ctx.events match {
+      case e :: tail =>
+        val k = e.kind
+        if (isCommentEvent(k)) {
+          ctx.events = tail
+          hold(ctx, k)
+          skipToDocument(ctx)
+        } else if (k eq EventKind.StreamStart) {
+          ctx.events = tail
+          skipToDocument(ctx)
+        } else k ne EventKind.StreamEnd
+      case _ => true
+    }
+
+  // What a stream without documents is when one is asked for: an empty node, as the document of a
+  // lone `---` is, with the comments of the stream.
+  private def emptyStream(ctx: Context): Node =
+    new Node.ScalarNode(
+      "",
+      Tag.nullTag,
+      None,
+      withComments(Presentation.scalar(ScalarStyle.Plain), Comments(takeBlock(ctx)))
+    )
+
+  // Comments between the `...` of the only document and the end of the stream.
+  private def finishStream(ctx: Context, root: Node): Node = {
+    var rest = ctx.events
+    while (
+      rest.nonEmpty && (isCommentEvent(rest.head.kind) ||
+        rest.head.kind.isInstanceOf[EventKind.DocumentEnd])
+    ) rest = rest.tail
+    if (rest.isEmpty || (rest.head.kind ne EventKind.StreamEnd)) root // another document
+    else {
+      while (ctx.events ne rest) {
+        if (isCommentEvent(ctx.events.head.kind)) hold(ctx, ctx.events.head.kind)
+        ctx.events = ctx.events.tail
+      }
+      attachStreamEnd(ctx, root)
+    }
+  }
+
+  private def attachStreamEnd(ctx: Context, root: Node): Node = {
+    markOutside(ctx)
+    attachEnd(ctx, root)
   }
 
   // where a node is, for an error message
@@ -201,9 +253,16 @@ object ComposerImpl extends Composer {
     new ComposerError(s"Unexpected error while composing: ${e.getClass.getName}: ${e.getMessage}")
 
   // An own-line comment or a blank line waiting for the node it goes with.
-  private final class Held(val blank: Boolean, val text: String, val column: Int)
+  private final class Held(val blank: Boolean, val text: String, val column: Int) {
+    var outside: Boolean = false // of the document markers, see `Comment.outside`
+  }
 
-  private val blankLine = new Comment(CommentKind.BlankLine, "", 0)
+  // everything pending was written before the `---` that comes now, or after the last `...`
+  private def markOutside(ctx: Context): Unit =
+    if (ctx.pending ne null) ctx.pending.forEach(h => h.outside = true)
+
+  private val blankLine        = new Comment(CommentKind.BlankLine, "", 0)
+  private val outsideBlankLine = new Comment(CommentKind.BlankLine, "", 0, true)
 
   private def isCommentEvent(k: EventKind): Boolean =
     k.isInstanceOf[EventKind.Comment] || (k eq EventKind.BlankLine)
@@ -223,30 +282,25 @@ object ComposerImpl extends Composer {
       if (ctx.pending eq null) ctx.pending = new java.util.ArrayList[Held]
       var i = 0
       (comments.block ::: comments.inline.toList ::: comments.end).foreach { c =>
-        ctx.pending.add(i, new Held(c.isBlankLine, c.text, c.column))
+        val h = new Held(c.isBlankLine, c.text, c.column)
+        h.outside = c.outside
+        ctx.pending.add(i, h)
         i += 1
       }
     }
 
   private def toComment(h: Held, kind: CommentKind): Comment =
-    if (h.blank) blankLine else new Comment(kind, h.text, h.column)
+    if (h.blank) { if (h.outside) outsideBlankLine else blankLine }
+    else new Comment(kind, h.text, h.column, h.outside)
 
-  /**
-   * The block comments and blank lines for the node that starts now: everything pending, except
-   * the blank lines at the very start of a document.
-   */
+  /** The block comments and blank lines for the node that starts now: everything pending. */
   private def takeBlock(ctx: Context): List[Comment] = {
-    val p    = ctx.pending
-    var from = 0
-    if ((p ne null) && ctx.docFirst) while (from < p.size && p.get(from).blank) from += 1
-    ctx.docFirst = false
-    if ((p eq null) || p.size <= from) {
-      if (p ne null) p.clear()
-      Nil
-    } else {
+    val p = ctx.pending
+    if ((p eq null) || p.isEmpty) Nil
+    else {
       var out: List[Comment] = Nil
       var i                  = p.size
-      while (i > from) {
+      while (i > 0) {
         i -= 1
         out = toComment(p.get(i), CommentKind.Block) :: out
       }
@@ -259,7 +313,7 @@ object ComposerImpl extends Composer {
    * The end comments of a collection that closes now: the pending comments from the start up to
    * the last one whose column is at least `threshold` (every comment when negative), with the
    * blank lines between them. What follows stays pending for the next node; with no threshold
-   * the blank lines that follow are dropped.
+   * (a flow collection) the blank lines that follow are dropped.
    */
   private def takeEnd(ctx: Context, threshold: Int): List[Comment] = {
     val p = ctx.pending
@@ -325,7 +379,9 @@ object ComposerImpl extends Composer {
     }
 
   private def attachEnd(ctx: Context, root: Node): Node = {
-    val end = takeEnd(ctx, -1)
+    val end = takeBlock(ctx).map { c =>
+      if (c.isBlankLine) c else new Comment(CommentKind.End, c.text, c.column, c.outside)
+    }
     if (end.isEmpty) root
     else {
       val c = root.presentation.comments
@@ -469,11 +525,15 @@ object ComposerImpl extends Composer {
               }
               var sp = rootMarks(scalarPresentation(s), top)
               // an empty node has no place of its own: the comments go on to the next node, except
-              // that an empty key starts the line of its entry and takes the ones before it
+              // that an empty key starts the line of its entry and takes the ones before it, and
+              // an empty document has no other node
               if (ctx.comments) {
                 if (!(s.value.isEmpty && (s.style eq InternalStyle.Plain))) {
                   sp = withComments(sp, Comments(takeBlock(ctx), takeInline(ctx), Nil))
-                } else if (top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null)) {
+                } else if (
+                  (top eq null) ||
+                  top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null)
+                ) {
                   sp = withComments(sp, Comments(takeBlock(ctx), None, Nil))
                 }
               }
@@ -531,7 +591,6 @@ object ComposerImpl extends Composer {
             case a: EventKind.Alias =>
               // an alias is the one shared node: it cannot carry the comments of this place, so
               // they stay pending and go on to the next node
-              ctx.docFirst = false
               node = ctx.getAliases.get(a.id)
               if (node eq null) throw new ComposerError(s"There is no anchor for ${a.id} alias")
               // an alias to a collection can stand for a lot of nodes: bound how many there are
@@ -547,7 +606,7 @@ object ComposerImpl extends Composer {
             case _: EventKind.StreamStart.type =>
             case ds: EventKind.DocumentStart =>
               explicitStart = ds.explicit
-              ctx.docFirst = true
+              if (ds.explicit) markOutside(ctx)
             case c: EventKind.Comment => hold(ctx, c)
             case EventKind.BlankLine  => hold(ctx, EventKind.BlankLine)
             case _: EventKind.SequenceEnd.type if top.isInstanceOf[SeqFrame] =>
