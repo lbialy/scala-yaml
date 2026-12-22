@@ -17,6 +17,13 @@ package object yaml {
     * An input without a document (empty, or only comments and blank lines) is an empty node with
     * the value null, `ScalarNode("", Tag.nullTag)`, as an empty document is. With
     * [[ParseSettings.withComments]] on, that node carries the comments of the input.
+    *
+    * The input is read as YAML 1.2, whatever a `%YAML` directive says:
+    *  - `%YAML 1.1` and `%YAML 1.2` are accepted, and so is a later minor version such as
+    *    `%YAML 1.3`. There is no warning, although the specification asks for one. The rules of 1.1
+    *    are not applied: `yes` is a string and `010` is not octal under `%YAML 1.1` either.
+    *  - Another major version (`%YAML 2.0`), a malformed version, and two `%YAML` directives for
+    *    one document are errors.
     */
   def parseYaml(str: String)(implicit
       parseSettings: ParseSettings = ParseSettings.default

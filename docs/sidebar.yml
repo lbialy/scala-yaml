@@ -4,6 +4,8 @@ subsection:
     page: quickstart.md
   - title: Examples
     page: examples.md
+  - title: Parse and print settings
+    page: settings.md
   - title: Derivation and Scala 2.13
     page: derivation.md
   - title: Contributing guide

@@ -34,6 +34,47 @@ class DirectiveSuite extends BaseYamlSuite {
     rejected("%YAML 0.9\n---\nfoo\n")
   }
 
+  private def message(text: String): String =
+    parseYaml(text).fold(_.msg, n => fail(s"accepted: $n"))
+
+  test("%YAML versions: any 1.x is read as 1.2, without a warning") {
+    val body     = "---\na: yes\nb: 010\nc: 0o10\nd: 1:30\n"
+    val expected = parseYaml(body)
+    assert(expected.isRight)
+    List("1.0", "1.1", "1.2", "1.3", "1.10", "1.99", "1.99999999999999999999").foreach { v =>
+      assertEquals(parseYaml(s"%YAML $v\n$body"), expected, v)
+    }
+  }
+
+  test("%YAML versions: another major version is an error that names it") {
+    List("2.0", "0.9", "3.1", "11.2").foreach { v =>
+      val msg = message(s"%YAML $v\n---\nfoo\n")
+      assert(msg.contains(s"Unsupported YAML version $v"), msg)
+    }
+  }
+
+  test("%YAML versions: a malformed version is an error that says what is expected") {
+    List("", " ", " 1", " 1.", " .2", " a.b", " v1.2", " -1.2", " \"1.2\"", " # 1.2").foreach { v =>
+      val msg = message(s"%YAML$v\n---\nfoo\n")
+      assert(msg.contains("%YAML needs a version like 1.2"), s"[$v] $msg")
+    }
+    List("1.2.3", "1.2a", "1.2 1.2", "1.2#c").foreach { v =>
+      val msg = message(s"%YAML $v\n---\nfoo\n")
+      assert(msg.contains("after the %YAML version"), s"[$v] $msg")
+    }
+  }
+
+  test("%YAML versions: one directive for each document") {
+    List("%YAML 1.2\n%YAML 1.2\n", "%YAML 1.1\n%YAML 1.2\n", "%YAML 1.2\n%TAG !e! !x\n%YAML 1.2\n")
+      .foreach { d =>
+        val msg = message(s"$d---\nfoo\n")
+        assert(msg.contains("A single %YAML directive"), msg)
+      }
+    // each document can have its own
+    val docs = parseManyYamls("%YAML 1.1\n---\na\n...\n%YAML 1.2\n---\nb\n")
+    assertEquals(docs.map(_.size), Right(2))
+  }
+
   test("a malformed %YAML directive is an error") {
     rejected("%YAML\n---\nfoo\n")
     rejected("%YAML 1\n---\nfoo\n")

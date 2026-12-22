@@ -776,7 +776,8 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
     if (in.peek() != '.') throw ScannerError.from(at, "%YAML needs a version like 1.2")
     in.skipCharacter()
     minor = digits()
-    // 1.x is accepted (a version above 1.2 deserves a warning), another major version is not
+    // any 1.x is read as 1.2 (there is no way to warn about a later one, see `parseYaml`),
+    // another major version is an error
     if (major != 1) throw ScannerError.from(at, s"Unsupported YAML version $major.$minor")
     val rest = scanDirectiveRest()
     if (rest.nonEmpty) throw ScannerError.from(at, "Unexpected content after the %YAML version")

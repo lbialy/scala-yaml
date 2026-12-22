@@ -367,7 +367,7 @@ Rules settled for keys and flow collections (#23, group D2 done):
 **Documents.**
 
 - An empty or comment-only stream (zero documents): `parseYaml` returns `Right(ScalarNode("", !!null))`; with comments on, the comments of the stream are in that node's presentation, so a comment-only file round-trips. `parseManyYamls` returns `Nil` (the comments of a comment-only stream are dropped there; document it).
-- `%YAML 1.x` with x > 2 is parsed as 1.2 without a warning (documented; there is no warning channel). `%YAML` with a major version other than 1 is an error. Two `%YAML` directives for one document are an error.
+- `%YAML 1.x` is parsed as 1.2 for every x, without a warning for x > 2 (documented; there is no warning channel) and without the rules of 1.1 for x = 1 (#28). `%YAML` with a major version other than 1 is an error. Two `%YAML` directives for one document are an error.
 
 **Merge keys** (`<<`), on by default, off with `ParseSettings.withMergeKeys(false)`:
 
