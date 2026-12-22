@@ -152,16 +152,26 @@ package object yaml {
    * - [[YamlEncoder]] encode type [[T]] into [[Node]]
    * - [[Serializer]] serializes [[Node]] into sequence of [[Event]]s
    * - [[Presenter]] present [[Events]] as a character stream
+   *
+   * [[PrintSettings]] matters only when the encoder returns nodes that were parsed.
    */
-    def asYaml(implicit encoder: YamlEncoder[T]): String = {
+    def asYaml(implicit
+        encoder: YamlEncoder[T],
+        printSettings: PrintSettings = PrintSettings.default
+    ): String = {
       val node = encoder.asNode(t)
       node.asYaml
     }
   }
 
   implicit class NodeOps(val node: Node) extends AnyVal {
-    def asYaml: String = {
-      val events = SerializerImpl.toEvents(node)
+
+    /**
+     * Write the node as YAML. A parsed node is written in the style of its source, a node built in
+     * code in block style; [[PrintSettings.withSourceStyle]] turns the former off.
+     */
+    def asYaml(implicit printSettings: PrintSettings = PrintSettings.default): String = {
+      val events = SerializerImpl.toEvents(node, printSettings)
       PresenterImpl.asString(events)
     }
   }

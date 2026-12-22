@@ -122,6 +122,39 @@ class IsoSuite extends munit.FunSuite {
     )
   }
 
+  // without the source style nulls are written as `!!null`, however they were spelled
+  private def sameNulls(node: Node): Node = node match {
+    case n: Node.ScalarNode if n.tag == Tag.nullTag => Node.ScalarNode("", Tag.nullTag)
+    case n: Node.ScalarNode                         => n
+    case n: Node.SequenceNode => Node.SequenceNode(n.nodes.map(sameNulls), n.tag)
+    case n: Node.MappingNode  =>
+      // through a sequence of pairs, so that the tag stays
+      Node.SequenceNode(
+        n.mappings.toList.map { case (k, v) =>
+          Node.SequenceNode(sameNulls(k), sameNulls(v)): Node
+        },
+        n.tag
+      )
+  }
+
+  test("iso with the source style off: yaml-test-suite and the LinkML corpus") {
+    val root     = repoRoot.getOrElse(fail("repository root not found"))
+    val off      = PrintSettings.default.withSourceStyle(false)
+    val settings = ParseSettings.default.withDuplicateKeys(DuplicateKeys.KeepLast)
+    val failures = (suiteCases(root) ++ corpus(root)).flatMap { case (id, in) =>
+      parseManyYamls(in)(settings).fold(e => fail(s"[$id] ${e.msg}"), identity).flatMap { n =>
+        val printed = n.asYaml(off)
+        parseYaml(printed)(settings) match {
+          case Left(err) => Some(s"[$id] does not parse: ${err.msg}\n$printed")
+          case Right(again) if sameNulls(again) != sameNulls(n) =>
+            Some(s"[$id] reads back different:\n$printed")
+          case _ => None
+        }
+      }
+    }
+    assert(failures.isEmpty, failures.map(_.take(600)).mkString("\n---\n"))
+  }
+
   test("iso: the LinkML corpus of the benchmarks") {
     val root  = repoRoot.getOrElse(fail("repository root not found"))
     val files = corpus(root)
