@@ -1,12 +1,13 @@
 package org.virtuslab.yaml.internal.load.reader
 
-import java.nio.charset.Charset
+import java.nio.charset.StandardCharsets
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 
+/** Decodes the `%XX` escapes (UTF-8) of a tag; every other character, `+` too, stands for itself. */
 object UrlDecoder {
   def decode(s: String): String = {
-    val charset             = Charset.defaultCharset()
+    val charset             = StandardCharsets.UTF_8
     val len                 = s.length
     lazy val charsetDecoder = charset.newDecoder()
 
@@ -22,10 +23,6 @@ object UrlDecoder {
     var i = 0
     while (i < len) {
       s.charAt(i) match {
-        case '+' =>
-          charBuffer.append(' ')
-          i += 1
-
         case '%' if i + 3 > len =>
           throwIllegalHex()
 

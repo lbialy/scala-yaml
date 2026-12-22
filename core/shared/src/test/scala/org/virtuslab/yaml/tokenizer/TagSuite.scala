@@ -79,10 +79,10 @@ class TagSuite extends BaseYamlSuite {
       DocumentStart,
       MappingStart,
       MappingKey,
-      Tag(TagValue.Verbatim("!<tag:yaml.org,2002:str>")),
+      Tag(TagValue.Verbatim("tag:yaml.org,2002:str")),
       Scalar("foo"),
       MappingValue,
-      Tag(TagValue.Verbatim("!<!bar>")),
+      Tag(TagValue.Verbatim("!bar")),
       Scalar("baz"),
       BlockEnd
     )

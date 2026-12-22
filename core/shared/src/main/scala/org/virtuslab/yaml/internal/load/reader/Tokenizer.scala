@@ -207,81 +207,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
         appendKeyToken(queue, anchorToken, anchorToken.range)
       case '!' =>
         val range = in.range
-
-        def parseVerbatimTag(): String = {
-          val sb = new java.lang.StringBuilder
-          sb.append('!')
-          while ({
-            val c = in.peek()
-            c != '>' && Chars.isNsChar(c)
-          }) sb.append(in.read())
-          if (in.peek() != '>') {
-            throw ScannerError.from(in.range, "Lacks '>' which closes verbatim tag attribute")
-          }
-          sb.append(in.read()).toString
-        }
-
-        def parseTagSuffix(): String = {
-          val sb = new java.lang.StringBuilder
-          while ({
-            val c = in.peek()
-            if (
-              c == '[' || c == ']' || c == '{' || c == '}' || (c == ',' && !ctx.isInFlowCollection)
-            ) {
-              throw ScannerError.from(in.range, "Invalid character in tag")
-            } else if (c == EOF) {
-              throw ScannerError.from(in.range, "Input stream ended unexpectedly")
-            }
-            Chars.isNsChar(c)
-          }) sb.append(in.read())
-          try UrlDecoder.decode(sb.toString)
-          catch {
-            case _: IllegalArgumentException =>
-              throw ScannerError.from(in.range, "Invalid percent-encoding in tag")
-          }
-        }
-
-        def parseShorthandTag(second: Char): TagValue =
-          second match {
-            case '!' => // tag handle starts with '!!'
-              in.skipCharacter()
-              new TagValue.Shorthand(TagHandle.Secondary, parseTagSuffix())
-            case _ => // tag handle starts with '!<char>' where char isn't space
-              val sb = new java.lang.StringBuilder
-              while ({
-                val c = in.peek()
-                if (
-                  c == '[' || c == ']' || c == '{' || c == '}' || (c == ',' && !ctx.isInFlowCollection)
-                ) {
-                  throw ScannerError.from(in.range, "Invalid character in tag")
-                } else if (c == EOF) {
-                  throw ScannerError.from(in.range, "Input stream ended unexpectedly")
-                }
-                Chars.isNsChar(c) && c != '!'
-              }) sb.append(in.read())
-              in.peek() match {
-                case '!' =>
-                  sb.insert(0, '!')    // prepend already skipped exclamation mark
-                  sb.append(in.read()) // append ending exclamation mark
-                  new TagValue.Shorthand(new TagHandle.Named(sb.toString), parseTagSuffix())
-                case ' ' | '\t' | '\n' | '\r' => // a tag may end its line
-                  new TagValue.Shorthand(TagHandle.Primary, sb.toString)
-                case _ => throw ScannerError.from(in.range, "Invalid tag handle")
-              }
-          }
-
-        in.skipCharacter() // skip first '!'
-        val tag = new Tag(in.peek() match {
-          case '<' =>
-            new TagValue.Verbatim(parseVerbatimTag())
-          case ' ' =>
-            TagValue.NonSpecific
-          case c =>
-            if (c == EOF) {
-              throw ScannerError.from(in.range, "Input stream ended unexpectedly")
-            }
-            parseShorthandTag(c.toChar)
-        })
+        val tag   = new Tag(scanTag())
         appendKeyToken(queue, new Token(tag, range), range)
       case '%' =>
         val range = in.range
@@ -299,7 +225,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
 
             def parseTagHandle(): TagHandle =
               in.peek(1) match { // peeking next char!! current char is exclamation mark
-                case ' ' =>
+                case ' ' | '\t' =>
                   in.skipCharacter() // skip exclamation mark
                   TagHandle.Primary
                 case '!' =>
@@ -312,12 +238,18 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
                     val c = in.peek()
                     Chars.isNsChar(c) && c != '!'
                   }) sb.append(in.read())
+                  if (in.peek() != '!') {
+                    throw ScannerError.from(
+                      in.range,
+                      "Tag handle in TAG directive lacks its end '!'"
+                    )
+                  }
                   sb.append(in.read())
                   new TagHandle.Named(sb.toString)
               }
 
             def parseTagPrefix(): TagPrefix = {
-              skipSpaces()
+              skipWhites()
               val c = in.peek()
               if (c == ',') {
                 throw ScannerError.from(in.range, "Invalid tag prefix in TAG directive")
@@ -325,11 +257,14 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
               val sb = new java.lang.StringBuilder
               while (Chars.isNsChar(in.peek())) sb.append(in.read())
               val prefix = sb.toString
+              if (prefix.isEmpty) {
+                throw ScannerError.from(in.range, "TAG directive needs a tag prefix")
+              }
               if (c == '!') new TagPrefix.Local(prefix)
               else new TagPrefix.Global(prefix)
             }
 
-            skipSpaces()
+            skipWhites()
             if (in.peek() != '!') {
               throw ScannerError.from(in.range, "Tag handle in TAG directive should start with '!'")
             }
@@ -606,6 +541,70 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
     if (isDocumentMarker) {
       throw ScannerError.from(in.range, "Document marker is not allowed inside a quoted scalar")
     }
+
+  /**
+   * A tag property (YAML 1.2.2, 6.9.1): verbatim `!<...>`, delivered as it is without the
+   * wrapper, a shorthand `!suffix`, `!!suffix` or `!handle!suffix`, or the non-specific `!`. The
+   * cursor is on the `!`. A tag ends at white space, at the end of the input and, in a flow
+   * collection, at a `,` or a closing bracket.
+   */
+  private def scanTag(): TagValue = {
+    in.skipCharacter() // skip first '!'
+    val c = in.peek()
+    if (c == '<') {
+      in.skipCharacter()
+      val sb = new java.lang.StringBuilder
+      while ({
+        val c = in.peek()
+        c != '>' && Chars.isNsChar(c)
+      }) sb.append(in.read())
+      if (in.peek() != '>') {
+        throw ScannerError.from(in.range, "Lacks '>' which closes verbatim tag attribute")
+      }
+      in.skipCharacter()
+      val tag = sb.toString
+      if (tag.isEmpty || tag == "!") {
+        throw ScannerError.from(in.range, "A verbatim tag must be a URI or a local tag")
+      }
+      if (!isTagEnd(in.peek())) {
+        throw ScannerError.from(in.range, "A tag must be separated from what follows it")
+      }
+      new TagValue.Verbatim(tag)
+    } else if (c == '!') {
+      in.skipCharacter()
+      new TagValue.Shorthand(TagHandle.Secondary, scanTagSuffix())
+    } else if (isTagEnd(c)) TagValue.NonSpecific
+    else {
+      // `!name!` is a handle, `!name` is a suffix of the primary handle
+      var n = 1
+      while (Chars.isNsAnchorChar(in.peek(n)) && in.peek(n) != '!') n += 1
+      if (in.peek(n) == '!') {
+        val handle = "!" + in.peekN(n + 1)
+        in.skipN(n + 1)
+        new TagValue.Shorthand(new TagHandle.Named(handle), scanTagSuffix())
+      } else new TagValue.Shorthand(TagHandle.Primary, scanTagSuffix())
+    }
+  }
+
+  private def isTagEnd(c: Int): Boolean =
+    Chars.isBlankOrEnd(c) || ctx.isInFlowCollection && (c == ',' || c == ']' || c == '}')
+
+  // ns-tag-char+, with the percent escapes decoded
+  private def scanTagSuffix(): String = {
+    val sb = new java.lang.StringBuilder
+    while (!isTagEnd(in.peek())) {
+      if (Chars.isFlowIndicator(in.peek())) {
+        throw ScannerError.from(in.range, "Invalid character in tag")
+      }
+      sb.append(in.read())
+    }
+    if (sb.length == 0) throw ScannerError.from(in.range, "A tag needs a name after its handle")
+    try UrlDecoder.decode(sb.toString)
+    catch {
+      case _: IllegalArgumentException =>
+        throw ScannerError.from(in.range, "Invalid percent-encoding in tag")
+    }
+  }
 
   private def parseAnchorToken(isAlias: Boolean): Token = {
     val sb = new java.lang.StringBuilder
@@ -950,8 +949,8 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
     }
   }
 
-  def skipSpaces(): Unit =
-    while (in.peek() == ' ') in.skipCharacter()
+  private def skipWhites(): Unit =
+    while (Chars.isWhite(in.peek())) in.skipCharacter()
 
   private def hexValue(c: Int): Int =
     if (c >= '0' && c <= '9') c - '0'

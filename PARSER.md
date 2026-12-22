@@ -322,6 +322,12 @@ State at the start of batch 2 (`main` after the batch-1 merge): **354 of 402 sui
 - The composer keeps the tag written on a collection (`!!set {a, b}` is a `MappingNode` tagged `tag:yaml.org,2002:set`; `!foo [1]` keeps `!foo`). Untagged collections keep `seq`/`map`.
 - Decoding into `Any` (and every decoder that matches on `Tag.map`/`Tag.seq`) falls back to the node's shape when a collection carries another tag and no constructor is registered for it in `LoadSettings`. That keeps 0.3.x behaviour, where the composer dropped such tags.
 
+Rules settled while implementing the scanner and parser side (#21, group B done):
+
+- A tag ends at white space, at the end of the input and, in a flow collection, at `,`, `]` or `}`; so `[!!str, a]` and `{a: !!str, b: c}` tag empty nodes. Anything else directly after a verbatim tag is an error, and so are `!<>`, `!<!>` and a handle without a suffix (`!!`, `!e!`).
+- Percent escapes are decoded as UTF-8 in every shorthand suffix, the primary handle included; `+` is a plus. A verbatim tag is not decoded (the spec delivers it as it is).
+- A node has at most one tag; an alias has none. A handle has at most one `%TAG` directive per document.
+
 **Keys.**
 
 - Explicit keys (`? k`), collections as keys (block and flow), and empty keys (`: v`, `{ : v }`) are all supported, following the YAML 1.2.2 productions. An empty key composes to the empty null scalar (`ScalarNode("", !!null)`), as an empty value does.

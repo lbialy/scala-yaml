@@ -106,6 +106,8 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
   // Primary ('!') and secondary ('!!') tags, if not overwritten by tag directive, have some predefined defaults
   private val defaultDirectives = Map("!" -> "!", "!!" -> "tag:yaml.org,2002:")
   private val directives        = defaultDirectives.to(mutable.Map)
+  // the handles %TAG directives of the current document define: one directive each (6.8.2)
+  private val tagHandlesSeen = mutable.Set.empty[String]
   // A document without `---` can only be the first one, or follow a document ended by `...`
   private var documents = 0
 
@@ -191,6 +193,7 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
     new ComposerError(s"Unexpected error while parsing: ${e.getClass.getName}: ${e.getMessage}")
 
   private def clearDirectives(): Unit = {
+    tagHandlesSeen.clear()
     directives.clear()
     directives.addAll(defaultDirectives)
   }
@@ -233,6 +236,9 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
         // a directive after a document needs the `...` that ends it first
         throw ParseError.from(TokenKind.DocumentEnd, token)
       case td: TokenKind.TagDirective =>
+        if (!tagHandlesSeen.add(td.handle.value)) {
+          throw ParseError.from("A single %TAG directive for each handle", token)
+        }
         directives.update(td.handle.value, td.prefix.value)
         directivesPending = true
         in.popToken()
@@ -342,7 +348,7 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
 
   private def parseFlowMappingEntryOpt(token: Token) =
     token.kind match {
-      case _: TokenKind.Scalar | _: TokenKind.Anchor =>
+      case _: TokenKind.Scalar | _: TokenKind.Anchor | _: TokenKind.Tag | _: TokenKind.Alias =>
         productions
           .prepend(ParseFlowMappingEntry)
           .prepend(ParseFlowMappingComma)
@@ -388,7 +394,7 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
   private def parseFlowSeqEntryOpt(token: Token) = {
     token.kind match {
       case _: TokenKind.FlowMappingStart.type | _: TokenKind.FlowSequenceStart.type |
-          _: TokenKind.Scalar | _: TokenKind.Alias | _: TokenKind.Anchor |
+          _: TokenKind.Scalar | _: TokenKind.Alias | _: TokenKind.Anchor | _: TokenKind.Tag |
           _: TokenKind.MappingKey.type =>
         productions.prepend(ParseFlowSeqEntry)
       case _ =>
@@ -429,10 +435,12 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
             in.popToken()
             Event(new EventKind.Scalar(value, style, withHeader(metadata, header)), token.range)
           case TokenKind.Alias(alias) =>
-            if (metadata.anchor.isEmpty) {
-              in.popToken()
-              Event(new EventKind.Alias(new Anchor(alias)), nextToken.range)
-            } else throw ParseError.from("Alias cannot have an anchor", nextToken)
+            checkBareAlias(metadata, nextToken)
+            in.popToken()
+            Event(new EventKind.Alias(new Anchor(alias)), nextToken.range)
+          case _: TokenKind.MappingValue.type if metadata ne NodeEventMetadata.empty =>
+            // nothing but an anchor or a tag: `!!str : value`
+            Event(new EventKind.Scalar("", ScalarStyle.Plain, metadata), nextToken.range)
           case _ =>
             throw ParseError.from(TokenKind.Scalar.toString, token)
         }
@@ -452,10 +460,9 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
     val (metadata, nextToken) = parseNodeAttributes(token)
     nextToken.kind match {
       case a: TokenKind.Alias =>
-        if (metadata.anchor.isEmpty) {
-          in.popToken()
-          Event(new EventKind.Alias(new Anchor(a.value)), nextToken.range)
-        } else throw ParseError.from("Alias cannot have an anchor", nextToken)
+        checkBareAlias(metadata, nextToken)
+        in.popToken()
+        Event(new EventKind.Alias(new Anchor(a.value)), nextToken.range)
       case _: TokenKind.MappingStart.type if couldParseBlockCollection =>
         in.popToken()
         productions.prepend(ParseMappingEnd).prepend(ParseMappingEntry)
@@ -488,6 +495,16 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
     }
   }
 
+  // an alias stands for the anchored node: it cannot have properties of its own (YAML 1.2.2, 7.1)
+  private def checkBareAlias(metadata: NodeEventMetadata, token: Token): Unit = {
+    if (metadata.anchor.isDefined) throw ParseError.from("Alias cannot have an anchor", token)
+    if (metadata.tag.isDefined) throw ParseError.from("Alias cannot have a tag", token)
+  }
+
+  // what a tag resolves to when it is a URI or a local tag
+  private def toTag(value: String): Tag =
+    if (Tag.coreSchemaValues.contains(value)) new CoreSchemaTag(value) else new CustomTag(value)
+
   @tailrec
   private def parseNodeAttributes(
       token: Token,
@@ -498,21 +515,22 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
       in.popToken()
       parseNodeAttributes(in.peekTokenUnsafe(), metadata.withAnchor(new Anchor(a.value)))
     case t: TokenKind.Tag =>
+      if (metadata.tag.isDefined) throw ParseError.from("A node cannot have two tags", token)
       in.popToken()
       t.value match {
         case _: TagValue.NonSpecific.type =>
-          parseNodeAttributes(in.peekTokenUnsafe(), metadata)
+          // resolved by the composer; the events keep it, as test.event does
+          parseNodeAttributes(in.peekTokenUnsafe(), metadata.withTag(ParserImpl.nonSpecificTag))
         case v: TagValue.Verbatim =>
-          parseNodeAttributes(in.peekTokenUnsafe(), metadata.withTag(new CustomTag(v.value)))
+          parseNodeAttributes(in.peekTokenUnsafe(), metadata.withTag(toTag(v.value)))
         case s: TagValue.Shorthand =>
           val handleKey = s.handle.value
           directives.get(handleKey) match {
             case Some(prefix) =>
-              val tagValue = prefix.concat(s.rest)
-              val tag =
-                if (Tag.coreSchemaValues.contains(tagValue)) new CoreSchemaTag(tagValue)
-                else new CustomTag(tagValue)
-              parseNodeAttributes(in.peekTokenUnsafe(), metadata.withTag(tag))
+              parseNodeAttributes(
+                in.peekTokenUnsafe(),
+                metadata.withTag(toTag(prefix.concat(s.rest)))
+              )
             case _ =>
               throw ParseError.NoRegisteredTagDirective(handleKey, token)
           }
@@ -555,6 +573,8 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
 }
 
 object ParserImpl {
+  private val nonSpecificTag: Tag = new CustomTag("!")
+
   def apply(in: Tokenizer): ParserImpl =
     new ParserImpl(in, ParseSettings.default.maxNestingDepth, false)
   def apply(in: Tokenizer, settings: ParseSettings): ParserImpl =
