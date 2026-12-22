@@ -18,6 +18,10 @@ import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
  * as the presenter always has, with the same layout and quoting rules.
  */
 object PresenterImpl extends Presenter {
+
+  /** An implicit key has at most 1024 characters (YAML 1.2.2, 8.2.2), counted in the source. */
+  private final val MaxImplicitKey = 1000
+
   override def asString(events: Seq[EventKind]): String = {
     val sb      = new java.lang.StringBuilder
     val stack   = new mutable.Stack[EventKind]
@@ -177,6 +181,27 @@ object PresenterImpl extends Presenter {
       case _ => Nil
     }
 
+    // a scalar, an alias, an empty collection or one written in flow style
+    def isLeaf(events: List[EventKind]): Boolean =
+      metadataOf(events.head) match {
+        case _ if isEmptyCollection(events) => true
+        case _ =>
+          events.head match {
+            case _: MappingStart | _: SequenceStart =>
+              isFlow(events.head) && flowable(subtree(events)._1)
+            case _ => true
+          }
+      }
+
+    // Whether a block collection starts on the line of the `?` or `:` before it: when it was
+    // parsed, is indented enough, and nothing has to come between.
+    def isCompact(events: List[EventKind]): Boolean = !isLeaf(events) && {
+      val metadata = metadataOf(events.head)
+      val leaf     = firstLeaf(events)
+      metadata.presentation.indentation.exists(_ >= 2) && (properties(metadata) eq null) &&
+      ((leaf eq null) || (leaf eq hoisted) || comments(metadataOf(leaf)).block.isEmpty)
+    }
+
     // how far the entries of a block collection are from its parent's: as written, or 2
     def stepOf(metadata: NodeEventMetadata): Int =
       metadata.presentation.indentation match {
@@ -202,8 +227,11 @@ object PresenterImpl extends Presenter {
     // comments, the `-` of a sequence element, the space after a colon or a dash.
     def leafPrefix(block: List[Comment], leaf: EventKind, space: Boolean): Unit = {
       val mine = block.nonEmpty && (leaf ne hoisted)
+      // the line of the key can hold one comment only
+      val twoInline = keyInline.isDefined && (leaf ne null) &&
+        comments(metadataOf(leaf)).inline.isDefined
       if (
-        mine && !atLineStart && !afterSequence && stack.headOption.exists(
+        (mine || twoInline) && !atLineStart && !afterSequence && stack.headOption.exists(
           _.isInstanceOf[MappingStart]
         )
       ) {
@@ -225,10 +253,17 @@ object PresenterImpl extends Presenter {
         head match {
           case s: Scalar =>
             startKey(comments(s.metadata).block, head)
+            val from = sb.length()
             serializeScalar(s, key = true)
-            sb.append(':')
             keyInline = comments(s.metadata).inline
-              serializeMapping (serializeNode(tail))
+            if (sb.length() - from > MaxImplicitKey) {
+              // too long to be recognised without the `?`
+              sb.insert(from, "? ")
+              endLine()
+              spaces(indent)
+            }
+            sb.append(':')
+            serializeMapping(serializeNode(tail))
           case a: Alias =>
             // an alias used as a key: the space keeps the `:` out of the alias name
             startKey(Nil, head)
@@ -239,14 +274,17 @@ object PresenterImpl extends Presenter {
             tail
           case _ =>
             // Complex key (e.g. Sequence or Mapping as a key)
-            if (afterSequence) {
-              appendGap()
-              afterSequence = false
-            } else spaces(indent)
+            // its first comments go before the `?`, where a comment about the entry is written
+            val leaf  = if (isLeaf(events)) head else firstLeaf(events)
+            val block = if (leaf eq null) Nil else comments(metadataOf(leaf)).block
+            startKey(block, leaf)
+            if (block.nonEmpty) hoisted = leaf
             sb.append('?')
+            afterSequence = isCompact(events)
             val afterKey = serializeNode(events)
             spaces(indent)
             sb.append(':')
+            afterSequence = isCompact(afterKey)
             val afterValue = serializeNode(afterKey)
             serializeMapping(afterValue)
         }
@@ -353,6 +391,9 @@ object PresenterImpl extends Presenter {
             case s: Scalar =>
               serializeScalar(s, key = true, flow = true)
               j += 1
+            case _: Alias =>
+              j = flowNode(es, j)
+              sb.append(' ') // keeps the `:` out of the alias name
             case _ => j = flowNode(es, j)
           }
           sb.append(':')

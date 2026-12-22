@@ -371,9 +371,19 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
           .append(new Token(StreamEnd, in.range))
       case c =>
         if (c == ':' && isValueIndicator) {
+          val explicitValue = !ctx.hasSimpleKey && ctx.isInBlockCollection
+          if (explicitValue) {
+            // The value of an explicit key, on a line of its own (the parser checks that there
+            // is a key to go with it).
+            if (!ctx.allowSimpleKey) {
+              throw ScannerError.from(in.range, "Not found expected key for value")
+            }
+            openBlockMapping(queue)
+          }
           in.skipCharacter() // skip
           val mappingValueToken = new Token(MappingValue, in.range)
-          if (ctx.hasSimpleKey) {
+          if (explicitValue) allowCompactCollection()
+          else if (ctx.hasSimpleKey) {
             val keyStart = ctx.simpleKeyStart
             val start    = keyStart.start
             val index    = ctx.simpleKeyIndex
@@ -389,12 +399,17 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
               ctx.addIndent(start.column)
               queue.insert(index, new Token(MappingStart, keyStart))
             }
-          } else if (ctx.isInBlockCollection) {
-            // an empty key is not supported yet (group D)
-            throw ScannerError.from("Not found expected key for value", mappingValueToken)
           } else queue.append(new Token(MappingKey, in.range))
-          ctx.allowSimpleKey = false
+          if (!explicitValue) ctx.allowSimpleKey = false
           queue.append(mappingValueToken)
+        } else if (c == '?' && ctx.isInBlockCollection && in.isNextBlankOrEnd) {
+          if (!ctx.allowSimpleKey) {
+            throw ScannerError.from(in.range, "An explicit key cannot start here")
+          }
+          openBlockMapping(queue)
+          queue.append(new Token(MappingKey, in.range))
+          in.skipCharacter()
+          allowCompactCollection()
         } else if (c == '-' && in.column == 0 && isDocumentStart) {
           documentStartLine = in.line
           in.skipN(if (in.peek(3) == EOF) 3 else 4)
@@ -504,6 +519,34 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
           if (in.line != startLine) ctx.allowKeys()
         }
     }
+  }
+
+  /** The cursor is on a `?` or a `:` that starts an entry: a deeper one starts a block mapping. */
+  private def openBlockMapping(queue: mutable.ArrayDeque[Token]): Unit =
+    if (ctx.indent < in.column) {
+      if (in.line == documentStartLine) {
+        throw ScannerError.from(
+          in.range,
+          "Block mapping is not allowed on the document start line"
+        )
+      }
+      ctx.addIndent(in.column)
+      queue.append(new Token(MappingStart, in.range))
+    }
+
+  /**
+   * After the `?` or the `:` of an explicit entry a collection may start on the same line
+   * (`? - a`, `: b: c`). The white space before it is its indentation, so it holds no tab
+   * (YAML 1.2.2, 8.2.1, s-l+block-indented).
+   */
+  private def allowCompactCollection(): Unit = {
+    var k      = 0
+    var sawTab = false
+    while (Chars.isWhite(in.peek(k))) {
+      if (in.peek(k) == '\t') sawTab = true
+      k += 1
+    }
+    ctx.allowSimpleKey = !sawTab
   }
 
   /**

@@ -27,7 +27,7 @@ private object Production {
   case object ParseMappingEnd         extends Production
   case object ParseMappingEntry       extends Production
   case object ParseMappingValue       extends Production
-  case object ParseMappingValueNode   extends Production
+  case object ParseMappingEntryNode   extends Production
   case object ParseMappingSequenceEnd extends Production
   case object ParseMappingEntryOpt    extends Production
 
@@ -70,8 +70,8 @@ private object Production {
  * 
  * ParseMappingStart             ::= mapping_start ParseMappingEntry ParseMappingEnd
  * ParseMappingEnd               ::= mapping_end
- * ParseMappingEntry             ::= mapping_key ParseScalar ParseMappingValue ParseMappingEntryOpt
- * ParseMappingValue             ::= mapping_value ParseNode(true)
+ * ParseMappingEntry             ::= mapping_key ParseNode(true) ParseMappingValue ParseMappingEntryOpt
+ * ParseMappingValue             ::= epsilon | mapping_value ParseNode(true)
  * ParseMappingEntryOpt          ::= epsilon | ParseMappingEntry
  * 
  * 
@@ -290,20 +290,28 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
   private def parseMappingEntry(token: Token) =
     if (token.kind eq TokenKind.MappingKey) {
       in.popToken()
-      productions.prepend(ParseMappingEntryOpt).prepend(ParseMappingValue).prepend(ParseScalar)
+      // the key is any node: only an explicit key (`? `) can be a block collection
+      productions
+        .prepend(ParseMappingEntryOpt)
+        .prepend(ParseMappingValue)
+        .prepend(ParseMappingEntryNode)
       getNextEventImpl()
     } else throw ParseError.from(TokenKind.MappingKey, token)
 
   private def parseMappingValue(token: Token) =
     if (token.kind eq TokenKind.MappingValue) {
       in.popToken()
-      productions.prepend(ParseMappingValueNode)
+      productions.prepend(ParseMappingEntryNode)
       getNextEventImpl()
+    } else if ((token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.BlockEnd)) {
+      // an explicit key without a value: `? a`
+      Event(new EventKind.Scalar(""), token.range)
     } else throw ParseError.from(TokenKind.MappingValue, token)
 
-  // The value of a mapping entry may be a block sequence at the indentation of its key, which
-  // has no start token of its own; an anchor or a tag may come before it.
-  private def parseMappingValueNode(token: Token) =
+  // The key (after `?`) and the value of a mapping entry may be a block sequence at the
+  // indentation of the mapping, which has no start token of its own; an anchor or a tag may come
+  // before it.
+  private def parseMappingEntryNode(token: Token) =
     parseNode(token, indentlessSequence = true)
 
   private def parseMappingSequenceEnd(token: Token) =
@@ -551,7 +559,7 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
     else if (p eq ParseMappingEnd) parseMappingEnd(token)
     else if (p eq ParseMappingEntry) parseMappingEntry(token)
     else if (p eq ParseMappingValue) parseMappingValue(token)
-    else if (p eq ParseMappingValueNode) parseMappingValueNode(token)
+    else if (p eq ParseMappingEntryNode) parseMappingEntryNode(token)
     else if (p eq ParseMappingSequenceEnd) parseMappingSequenceEnd(token)
     else if (p eq ParseMappingEntryOpt) parseMappingEntryOpt(token)
     else if (p eq ParseSequenceEnd) parseSequenceEnd(token)

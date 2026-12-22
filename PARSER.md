@@ -193,15 +193,13 @@ Cases per group:
 - **B:** 52DL 57H4 7FWL 8MK2 C4HZ EHF6 FH7J M5C3 S4JQ UGM3 WZ62
 - **D:** 2JQS 2XXW 35KP 4FJ6 5WE3 6BFJ 6M2F 6PBE 7W2P 9MMW A2M4 CT4Q DFF7 FRK4 GH63 JTV5 KK5P L94M LX3P M2N8/00 M2N8/01 M5DY NHX8 NKF9 PW8X Q9WF RR7F S3PD S9E8 SBG9 UKK6/00 UKK6/02 V9D5 X38W X8DW XW4D ZWK4
 
-Until group D is done, non-scalar keys cannot round-trip: the printer writes them with `?` (bug 2) and there is no other syntax the parser reads. Document that limit.
-
 ## Which YAML features matter
 
 The test suite says nothing about how often a feature is used. This is the judgement behind the group order, aimed at YAML as a configuration language (Docker Compose, Kubernetes, CI pipelines, OpenAPI):
 
 - **Common, do early:** block scalars `|` and `>` with chomping (ConfigMaps, CI scripts), multi-line quoted and plain scalars, multi-document streams (Kubernetes manifests), `%YAML 1.2` at the top of a file, comments (see [Comments](#comments)).
 - **Anchors and aliases are common, not fringe.** Compose files, GitLab CI, CircleCI and OpenAPI documents use them, usually with the **merge key** `<<: *defaults`. Anchors already mostly work (17 of 25 suite cases pass). Merge keys are not supported: they are a YAML 1.1 type, not part of the 1.2 core schema, so the suite does not test them. Add them, on by default (see [Decisions](#decisions)), together with a **limit on alias expansion** (the composer has none, which leaves "billion laughs" inputs open).
-- **Uncommon, do last:** explicit `?` keys, collections as keys, empty keys (they cannot map to a Scala `Map[String, …]` anyway); `%TAG` directives, local and verbatim tags, the non-specific `!` tag; most wrongly-accepted inputs (the parser is too lenient, which rarely hurts users).
+- **Uncommon, do last (batch 2):** explicit `?` keys, collections as keys, empty keys (they cannot map to a Scala `Map[String, …]` anyway); `%TAG` directives, local and verbatim tags, the non-specific `!` tag; most wrongly-accepted inputs (the parser is too lenient, which rarely hurts users).
 
 ## Node model: order, presentation, equality
 
@@ -340,6 +338,13 @@ Rules settled for the node model and the printer (#19, #20 done):
 - Explicit keys (`? k`), collections as keys (block and flow), and empty keys (`: v`, `{ : v }`) are all supported, following the YAML 1.2.2 productions. An empty key composes to the empty null scalar (`ScalarNode("", !!null)`), as an empty value does.
 - Duplicate-key detection applies to every key, including collections and the empty key (`: a⏎: b` has a duplicate key under the default policy; the suite compares events, so the case still passes).
 - The printer writes a non-scalar key with `?` in block style and in flow position when the collection is written in flow; both read back.
+
+Rules settled while implementing explicit block keys (#22, group D1 done):
+
+- The scanner turns a `?` followed by a blank into a `MappingKey` token, and a `:` with no simple key before it into a bare `MappingValue`; both open a block mapping when they are deeper than the current indentation, and both need a place where a key may start. Whether the `:` has a key to go with is the parser's decision.
+- A compact collection after `?` or an explicit `:` (`? - a`, `: b: c`) is indented by the white space before it, so a tab there means that none can start on that line (`?\tkey:` is an error, `?\tkey` is not).
+- A key is parsed like a value: any node, also a block sequence at the column of the `?`. An explicit key without a `:` has an empty value.
+- Printing: a parsed collection key starts on the line of the `?` when it was indented by two columns or more (`? - a`), and so does its value after the `:`; nodes built in code keep the 0.3.x layout (`?`, then the collection on the next lines). A scalar key is written as an implicit key, except when it is longer than 1000 characters. The comments before an entry are written before its `?`.
 
 **Documents.**
 
