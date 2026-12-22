@@ -62,6 +62,9 @@ private[reader] final class TokenizerContext(reader: Reader) {
   private[this] var keyStart: Array[Range] = new Array[Range](8)
   // the level belongs to a flow sequence, where an implicit key is on one line (YAML 1.2.2, 7.4.1)
   private[this] var keyInSequence = new Array[Boolean](8)
+  // a `?` started the current entry of the flow collection of the level: what follows is its key,
+  // not a candidate for an implicit one
+  private[this] var keyExplicit = new Array[Boolean](8)
 
   /** A simple key must not be longer than this many characters (YAML 1.2.2, 7.4.2). */
   private final val MaxSimpleKeyLength = 1024
@@ -74,12 +77,18 @@ private[reader] final class TokenizerContext(reader: Reader) {
   def saveSimpleKey(start: Range): Unit = {
     removeSimpleKey()
     val l = keyLevel
-    keyPossible(l) = true
-    // a token at the indentation of its block mapping can only be a key
-    keyRequired(l) = !isInFlowCollection && indent == start.start.column
-    keyTokenNumber(l) = tokensParsed + tokens.length
-    keyStart(l) = start
+    if (l == 0 || !keyExplicit(l)) {
+      keyPossible(l) = true
+      // a token at the indentation of its block mapping can only be a key
+      keyRequired(l) = l == 0 && indent == start.start.column
+      keyTokenNumber(l) = tokensParsed + tokens.length
+      keyStart(l) = start
+    }
   }
+
+  /** Whether a `?` started the current entry of the flow collection, and its `:` has not come. */
+  def inExplicitFlowKey: Boolean                   = keyExplicit(keyLevel)
+  def inExplicitFlowKey_=(explicit: Boolean): Unit = keyExplicit(keyLevel) = explicit
 
   /** Drops the candidate of the current level; an error when it had to be a key. */
   def removeSimpleKey(): Unit = {
@@ -96,12 +105,15 @@ private[reader] final class TokenizerContext(reader: Reader) {
     * A block-level candidate on an earlier line than the cursor, or more than 1024 characters
     * before it, can no longer become a key. Inside a flow mapping a key may span lines
     * (YAML 1.2.2, 7.4.2), so those candidates stay until a `:`, `,` or the closing bracket; inside
-    * a flow sequence an implicit key is on one line.
+    * a flow sequence an implicit key is on one line and has at most 1024 characters.
     */
   def dropStaleSimpleKeys(): Unit = {
     val l = keyLevel
-    if (l > 0 && keyInSequence(l) && keyPossible(l) && keyStart(l).start.line < reader.line) {
-      keyPossible(l) = false
+    if (l > 0 && keyInSequence(l) && keyPossible(l)) {
+      val start = keyStart(l).start
+      if (start.line < reader.line || start.offset + MaxSimpleKeyLength < reader.offset) {
+        keyPossible(l) = false
+      }
     }
     if (keyPossible(0)) {
       val start = keyStart(0).start
@@ -137,14 +149,15 @@ private[reader] final class TokenizerContext(reader: Reader) {
 
   /**
     * The parser may not see the head of the queue while it can still turn out to be the start of
-    * a key: a `MappingKey` would have to be put in front of it.
+    * a key: a `MappingKey` would have to be put in front of it. The candidates of deeper levels
+    * come later in the queue, so the outermost one decides.
     */
   def needMoreTokens(): Boolean = {
     if (tokens.isEmpty) true
     else {
       var l = 0
       while (l <= keyLevel) {
-        if (keyPossible(l) && keyTokenNumber(l) == tokensParsed) return true
+        if (keyPossible(l)) return keyTokenNumber(l) == tokensParsed
         l += 1
       }
       false
@@ -160,8 +173,10 @@ private[reader] final class TokenizerContext(reader: Reader) {
       keyTokenNumber = java.util.Arrays.copyOf(keyTokenNumber, n)
       keyStart = java.util.Arrays.copyOf(keyStart, n)
       keyInSequence = java.util.Arrays.copyOf(keyInSequence, n)
+      keyExplicit = java.util.Arrays.copyOf(keyExplicit, n)
     }
     keyPossible(keyLevel) = false
+    keyExplicit(keyLevel) = false
   }
 
   private def popKeyLevel(): Unit =

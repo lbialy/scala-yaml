@@ -179,6 +179,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
     if (closedBlockTokens ne Nil) queue.appendAll(closedBlockTokens)
     (in.peek(): @switch) match {
       case '[' =>
+        if (ctx.allowSimpleKey) ctx.saveSimpleKey(in.range)
         in.skipCharacter()
         ctx.enterFlowSequence
         ctx.allowKeys()
@@ -191,6 +192,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
         queue.append(new Token(FlowSequenceEnd, in.range))
         ctx.jsonLikeTokens = ctx.tokensScanned
       case '{' =>
+        if (ctx.allowSimpleKey) ctx.saveSimpleKey(in.range)
         in.skipCharacter()
         ctx.enterFlowMapping
         ctx.allowKeys()
@@ -361,6 +363,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
       case ',' =>
         in.skipCharacter()
         ctx.removeSimpleKey()
+        ctx.inExplicitFlowKey = false
         ctx.allowKeys()
         queue.append(new Token(Comma, in.range))
       case EOF =>
@@ -399,17 +402,33 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
               ctx.addIndent(start.column)
               queue.insert(index, new Token(MappingStart, keyStart))
             }
-          } else queue.append(new Token(MappingKey, in.range))
+          } else ctx.inExplicitFlowKey = false // the value of a `?` key, or of an empty one
           if (!explicitValue) ctx.allowSimpleKey = false
           queue.append(mappingValueToken)
-        } else if (c == '?' && ctx.isInBlockCollection && in.isNextBlankOrEnd) {
-          if (!ctx.allowSimpleKey) {
+        } else if (c == '?' && in.isNextBlankOrEnd) {
+          val explicitInExplicit = ctx.isInFlowCollection && ctx.inExplicitFlowKey
+          if (!ctx.allowSimpleKey || explicitInExplicit) {
             throw ScannerError.from(in.range, "An explicit key cannot start here")
           }
-          openBlockMapping(queue)
-          queue.append(new Token(MappingKey, in.range))
-          in.skipCharacter()
-          allowCompactCollection()
+          if (ctx.isInFlowCollection) {
+            // the entry is `? key : value`, so what follows is the key and not a pair of its own
+            ctx.removeSimpleKey()
+            ctx.inExplicitFlowKey = true
+            queue.append(new Token(MappingKey, in.range))
+            in.skipCharacter()
+            ctx.allowSimpleKey = false
+          } else {
+            openBlockMapping(queue)
+            queue.append(new Token(MappingKey, in.range))
+            in.skipCharacter()
+            allowCompactCollection()
+          }
+        } else if (c == '?' && ctx.isInFlowCollection && Chars.isFlowIndicator(in.peek(1))) {
+          // neither an indicator, which needs a blank after it, nor the start of a plain scalar
+          throw ScannerError.from(
+            in.range,
+            "A '?' in a flow collection must be followed by a blank"
+          )
         } else if (c == '-' && in.column == 0 && isDocumentStart) {
           documentStartLine = in.line
           in.skipN(if (in.peek(3) == EOF) 3 else 4)

@@ -159,8 +159,22 @@ class SimpleKeySuite extends BaseYamlSuite {
   }
 
   test("a candidate does not leak over a comma or a closing bracket") {
-    // `a` and `b` are plain entries, the colon after `]` finds no key to put in front of `a`
-    assert(isError("[a, b]: c"))
+    // `a` and `b` are plain entries, the colon after `]` makes the whole sequence the key
+    assertTokenEquals(
+      "[a, b]: c".tokens,
+      List(
+        MappingStart,
+        MappingKey,
+        FlowSequenceStart,
+        plain("a"),
+        Comma,
+        plain("b"),
+        FlowSequenceEnd,
+        MappingValue,
+        plain("c"),
+        BlockEnd
+      )
+    )
     assertTokenEquals(
       "[a, [b]]".tokens,
       List(

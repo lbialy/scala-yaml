@@ -21,8 +21,7 @@ private object Production {
   case object ParseDocumentEnd      extends Production
   case object ParseDocumentStartOpt extends Production
 
-  case object ParseNode   extends Production
-  case object ParseScalar extends Production
+  case object ParseNode extends Production
 
   case object ParseMappingEnd         extends Production
   case object ParseMappingEntry       extends Production
@@ -35,15 +34,12 @@ private object Production {
   case object ParseSequenceEntry    extends Production
   case object ParseSequenceEntryOpt extends Production
 
-  case object ParseFlowNode extends Production
-
   case object ParseFlowMappingEnd      extends Production
-  case object ParseFlowMappingEntry    extends Production
   case object ParseFlowMappingEntryOpt extends Production
+  case object ParseFlowMappingValue    extends Production
   case object ParseFlowMappingComma    extends Production
 
   case object ParseFlowSeqEnd       extends Production
-  case object ParseFlowSeqEntry     extends Production
   case object ParseFlowSeqEntryOpt  extends Production
   case object ParseFlowSeqPairKey   extends Production
   case object ParseFlowSeqPairValue extends Production
@@ -84,19 +80,18 @@ private object Production {
  * 
  * ParseFlowMappingStart         ::= flow_mapping_start ParseFlowMappingEntryOpt ParseFlowMappingEnd
  * ParseFlowMappingEnd           ::= flow_mapping_end
- * ParseFlowMappingEntry         ::= mapping_key ParseScalar ParseMappingValue 
- * ParseFlowMappingEntryOpt      ::= epsilon | ParseFlowMappingEntry
+ * ParseFlowMappingEntryOpt      ::= epsilon | ParseFlowKey ParseFlowValue ParseFlowMappingComma
  * ParseFlowMappingComma         ::= epsilon | comma ParseFlowMappingEntryOpt
+ * 
+ * ParseFlowKey                  ::= epsilon | mapping_key ParseFlowNode | ParseFlowNode
+ * ParseFlowValue                ::= epsilon | mapping_value ParseFlowNode
  * 
  * ParseFlowSeqStart             ::= flow_seq_start ParseFlowSeqEntryOpt ParseFlowSeqEnd
  * ParseFlowSeqEnd               ::= flow_seq_end
- * ParseFlowSeqEntry             ::= (ParseFlowNode | ParseFlowPairKey) ParseFlowSeqComma
- * ParseFlowSeqEntryOpt          ::= epsilon | ParseFlowSeqEntry
+ * ParseFlowSeqEntryOpt          ::= epsilon | (ParseFlowNode | ParseFlowSeqPair) ParseFlowSeqComma
  * ParseFlowSeqComma             ::= epsilon | comma ParseFlowSeqEntryOpt
  * 
- * 
- * ParseFlowPairKey              ::= mapping_key ParseFlowNode ParseFlowPairValue
- * ParseFlowPairValue            ::= mapping_value ParseFlowNode
+ * ParseFlowSeqPair              ::= ParseFlowKey ParseFlowValue, with a mapping_key or a mapping_value
  * 
 */
 final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean) extends Parser {
@@ -346,33 +341,42 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
       Event(EventKind.MappingEnd, token.range)
     } else throw ParseError.from(TokenKind.FlowMappingEnd, token)
 
-  private def parseFlowMappingEntry(token: Token) = {
-    if (token.kind eq TokenKind.MappingKey) {
-      in.popToken()
-      productions.prepend(ParseFlowMappingComma).prepend(ParseMappingValue).prepend(ParseScalar)
-    }
-    getNextEventImpl()
-  }
-
-  private def parseFlowMappingEntryOpt(token: Token) =
+  // `token` starts a node inside a flow collection
+  private def startsFlowNode(token: Token): Boolean =
     token.kind match {
-      case _: TokenKind.Scalar | _: TokenKind.Anchor | _: TokenKind.Tag | _: TokenKind.Alias =>
-        productions
-          .prepend(ParseFlowMappingEntry)
-          .prepend(ParseFlowMappingComma)
-          .prepend(ParseFlowNode)
-        parseFlowNode(token)
-      case k =>
-        if (k eq TokenKind.MappingKey) { // flow mapping start right after flow mapping start{>>{
-          productions.prepend(ParseFlowMappingEntry)
-        } else if (
-          (k eq TokenKind.FlowMappingStart) || // flow sequence start right after flow mapping start{>>[
-          (k eq TokenKind.FlowSequenceStart)
-        ) {
-          productions.prepend(ParseFlowNode)
-        }
-        getNextEventImpl()
+      case _: TokenKind.Scalar | _: TokenKind.Alias | _: TokenKind.Anchor | _: TokenKind.Tag |
+          TokenKind.FlowMappingStart | TokenKind.FlowSequenceStart =>
+        true
+      case _ => false
     }
+
+  // An entry of a flow mapping: `key: value`, `? key : value`, or one with the key, the value or
+  // (after a `?`) both left out.
+  private def parseFlowMappingEntryOpt(token: Token) =
+    if (
+      (token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.MappingValue) ||
+      startsFlowNode(token)
+    ) {
+      productions.prepend(ParseFlowMappingComma).prepend(ParseFlowMappingValue)
+      parseFlowKey(token)
+    } else getNextEventImpl()
+
+  private def parseFlowKey(token: Token) =
+    parseFlowNode(
+      if (token.kind eq TokenKind.MappingKey) {
+        in.popToken()
+        in.peekTokenUnsafe()
+      } else token
+    )
+
+  // the value of an entry, which may be left out before a `,` or before the end of the collection
+  private def parseFlowValue(token: Token, end: TokenKind) =
+    if (token.kind eq TokenKind.MappingValue) {
+      in.popToken()
+      parseFlowNode(in.peekTokenUnsafe())
+    } else if ((token.kind eq TokenKind.Comma) || (token.kind eq end))
+      Event(new EventKind.Scalar(""), token.range)
+    else throw ParseError.from(TokenKind.MappingValue, token)
 
   private def parseFlowMappingComma(token: Token) = {
     if (token.kind eq TokenKind.Comma) {
@@ -388,44 +392,19 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
       Event(EventKind.SequenceEnd, token.range)
     } else throw ParseError.from(TokenKind.FlowSequenceEnd, token)
 
-  private def parseFlowSeqEntry(token: Token) = {
-    productions.prepend(ParseFlowSeqComma)
-    if (token.kind eq TokenKind.MappingKey) {
-      productions.prepend(ParseFlowSeqPairKey)
-      Event(new EventKind.MappingStart(flow = true), token.range)
-    } else {
-      productions.prepend(ParseFlowNode)
-      getNextEventImpl()
-    }
-  }
-
-  private def parseFlowSeqEntryOpt(token: Token) = {
-    token.kind match {
-      case _: TokenKind.FlowMappingStart.type | _: TokenKind.FlowSequenceStart.type |
-          _: TokenKind.Scalar | _: TokenKind.Alias | _: TokenKind.Anchor | _: TokenKind.Tag |
-          _: TokenKind.MappingKey.type =>
-        productions.prepend(ParseFlowSeqEntry)
-      case _ =>
-    }
-    getNextEventImpl()
-  }
-
-  private def parseFlowPairKey(token: Token) =
-    if (token.kind eq TokenKind.MappingKey) {
-      in.popToken()
+  // An entry of a flow sequence: a node, or a single pair, which is a mapping of its own.
+  private def parseFlowSeqEntryOpt(token: Token) =
+    if ((token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.MappingValue)) {
       productions
+        .prepend(ParseFlowSeqComma)
         .prepend(new ReturnEvent(t => Event(EventKind.MappingEnd, t.range)))
         .prepend(ParseFlowSeqPairValue)
-        .prepend(ParseFlowNode)
-      getNextEventImpl()
-    } else throw ParseError.from(TokenKind.MappingKey, token)
-
-  private def parseFlowPairValue(token: Token) =
-    if (token.kind eq TokenKind.MappingValue) {
-      in.popToken()
-      productions.prepend(ParseFlowNode)
-      getNextEventImpl()
-    } else throw ParseError.from(TokenKind.MappingValue, token)
+        .prepend(ParseFlowSeqPairKey)
+      Event(new EventKind.MappingStart(flow = true), token.range)
+    } else if (startsFlowNode(token)) {
+      productions.prepend(ParseFlowSeqComma)
+      parseFlowNode(token)
+    } else getNextEventImpl()
 
   private def parseFlowSeqComma(token: Token) = {
     if (token.kind eq TokenKind.Comma) {
@@ -434,25 +413,6 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
     }
     getNextEventImpl()
   }
-
-  private def parseScalar(token: Token) =
-    parseNodeAttributes(token) match {
-      case (metadata, nextToken) =>
-        nextToken.kind match {
-          case TokenKind.Scalar(value, style, header) =>
-            in.popToken()
-            Event(new EventKind.Scalar(value, style, withHeader(metadata, header)), token.range)
-          case TokenKind.Alias(alias) =>
-            checkBareAlias(metadata, nextToken)
-            in.popToken()
-            Event(new EventKind.Alias(new Anchor(alias)), nextToken.range)
-          case _: TokenKind.MappingValue.type if metadata ne NodeEventMetadata.empty =>
-            // nothing but an anchor or a tag: `!!str : value`
-            Event(new EventKind.Scalar("", ScalarStyle.Plain, metadata), nextToken.range)
-          case _ =>
-            throw ParseError.from(TokenKind.Scalar.toString, token)
-        }
-    }
 
   private def withHeader(metadata: NodeEventMetadata, header: Int): NodeEventMetadata =
     if (header == 0) metadata else metadata.withBlockHeader(header)
@@ -555,7 +515,6 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
     else if (p eq ParseDocumentEnd) parseDocumentEnd(token)
     else if (p eq ParseDocumentStartOpt) parseDocumentStartOpt(token)
     else if (p eq ParseNode) parseNode(token)
-    else if (p eq ParseScalar) parseScalar(token)
     else if (p eq ParseMappingEnd) parseMappingEnd(token)
     else if (p eq ParseMappingEntry) parseMappingEntry(token)
     else if (p eq ParseMappingValue) parseMappingValue(token)
@@ -565,17 +524,15 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
     else if (p eq ParseSequenceEnd) parseSequenceEnd(token)
     else if (p eq ParseSequenceEntry) parseSequenceEntry(token)
     else if (p eq ParseSequenceEntryOpt) parseSequenceEntryOpt(token)
-    else if (p eq ParseFlowNode) parseFlowNode(token)
     else if (p eq ParseFlowMappingEnd) parseFlowMappingEnd(token)
-    else if (p eq ParseFlowMappingEntry) parseFlowMappingEntry(token)
     else if (p eq ParseFlowMappingEntryOpt) parseFlowMappingEntryOpt(token)
     else if (p eq ParseFlowMappingComma) parseFlowMappingComma(token)
+    else if (p eq ParseFlowMappingValue) parseFlowValue(token, TokenKind.FlowMappingEnd)
     else if (p eq ParseFlowSeqEnd) parseFlowSeqEnd(token)
-    else if (p eq ParseFlowSeqEntry) parseFlowSeqEntry(token)
     else if (p eq ParseFlowSeqEntryOpt) parseFlowSeqEntryOpt(token)
     else if (p eq ParseFlowSeqComma) parseFlowSeqComma(token)
-    else if (p eq ParseFlowSeqPairKey) parseFlowPairKey(token)
-    else if (p eq ParseFlowSeqPairValue) parseFlowPairValue(token)
+    else if (p eq ParseFlowSeqPairKey) parseFlowKey(token)
+    else if (p eq ParseFlowSeqPairValue) parseFlowValue(token, TokenKind.FlowSequenceEnd)
     else p.asInstanceOf[ReturnEvent].produceEvent(token)
   }
 }

@@ -284,6 +284,7 @@ class MappingSuite extends BaseYamlSuite {
       MappingStart(flow = true),
       MappingStart(flow = true),
       MappingEnd,
+      Scalar(""), // `{}` is a key without a value
       MappingEnd,
       DocumentEnd(),
       StreamEnd
@@ -300,6 +301,7 @@ class MappingSuite extends BaseYamlSuite {
       MappingStart(flow = true),
       SequenceStart(flow = true),
       SequenceEnd,
+      Scalar(""), // `[]` is a key without a value
       MappingEnd,
       DocumentEnd(),
       StreamEnd
@@ -325,7 +327,7 @@ class MappingSuite extends BaseYamlSuite {
     assertEquals(yaml.events, Right(events))
   }
 
-  test("mapping with flow mapping as value") {
+  test("mapping with flow mapping as key") {
     val yaml =
       s"""|{ 
           |  {double: 1.0}
@@ -339,6 +341,7 @@ class MappingSuite extends BaseYamlSuite {
       Scalar("double"),
       Scalar("1.0"),
       MappingEnd,
+      Scalar(""), // a key without a value
       MappingEnd,
       DocumentEnd(),
       StreamEnd

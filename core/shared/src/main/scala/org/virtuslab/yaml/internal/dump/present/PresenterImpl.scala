@@ -255,14 +255,7 @@ object PresenterImpl extends Presenter {
             startKey(comments(s.metadata).block, head)
             val from = sb.length()
             serializeScalar(s, key = true)
-            keyInline = comments(s.metadata).inline
-            if (sb.length() - from > MaxImplicitKey) {
-              // too long to be recognised without the `?`
-              sb.insert(from, "? ")
-              endLine()
-              spaces(indent)
-            }
-            sb.append(':')
+            endKey(from, comments(s.metadata).inline)
             serializeMapping(serializeNode(tail))
           case a: Alias =>
             // an alias used as a key: the space keeps the `:` out of the alias name
@@ -272,6 +265,15 @@ object PresenterImpl extends Presenter {
           case _: MappingEnd.type =>
             closeCollection()
             tail
+          case _ if isFlow(head) && isLeaf(events) =>
+            // a collection written in flow style can be an implicit key: `[a, b]: c`
+            val (tree, rest) = subtree(events)
+            val c            = comments(metadataOf(head))
+            startKey(c.block, head)
+            val from = sb.length()
+            flowNode(tree.toArray, 0)
+            endKey(from, c.inline)
+            serializeMapping(serializeNode(rest))
           case _ =>
             // Complex key (e.g. Sequence or Mapping as a key)
             // its first comments go before the `?`, where a comment about the entry is written
@@ -289,6 +291,18 @@ object PresenterImpl extends Presenter {
             serializeMapping(afterValue)
         }
       case _ => Nil
+    }
+
+    // the end of an implicit key that starts at `from`: the `:`, after a line break and with a `?`
+    // before the key when it is too long to be recognised as an implicit one
+    def endKey(from: Int, comment: Option[Comment]): Unit = {
+      keyInline = comment
+      if (sb.length() - from > MaxImplicitKey) {
+        sb.insert(from, "? ")
+        endLine()
+        spaces(indent)
+      }
+      sb.append(':')
     }
 
     // the cursor is where an entry of a mapping starts: after a dash, or at a line start

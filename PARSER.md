@@ -346,6 +346,13 @@ Rules settled while implementing explicit block keys (#22, group D1 done):
 - A key is parsed like a value: any node, also a block sequence at the column of the `?`. An explicit key without a `:` has an empty value.
 - Printing: a parsed collection key starts on the line of the `?` when it was indented by two columns or more (`? - a`), and so does its value after the `:`; nodes built in code keep the 0.3.x layout (`?`, then the collection on the next lines). A scalar key is written as an implicit key, except when it is longer than 1000 characters. The comments before an entry are written before its `?`.
 
+Rules settled for keys and flow collections (#23, group D2 done):
+
+- A flow collection is a simple-key candidate like a scalar: `[a, b]: c` in block context and inside a flow sequence needs the whole key on one line and within 1024 characters; inside a flow mapping neither limit applies. While a candidate is open the scanner holds its tokens back from the parser, so the nesting limit is reported once the candidate closes or is dropped.
+- Inside a flow collection `? ` makes what follows the key of that entry, not a pair of its own (`{? a : b}` is one entry, while in block context `? a: b` has the mapping `{a: b}` as its key). A second `?` before the `:` is an error, and so is a `?` directly before a flow indicator.
+- An entry of a flow mapping may lack its value whatever its key is: `{[a]}` is `{[a]: null}` (batch 1 left the value out of the events).
+- A key written in flow style is printed as an implicit key (`[a, b]: c`), with `?` when it is longer than 1000 characters; a flow collection with a comment inside is printed in block style, after a `?`.
+
 **Documents.**
 
 - An empty or comment-only stream (zero documents): `parseYaml` returns `Right(ScalarNode("", !!null))`; with comments on, the comments of the stream are in that node's presentation, so a comment-only file round-trips. `parseManyYamls` returns `Nil` (the comments of a comment-only stream are dropped there; document it).
