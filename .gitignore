@@ -37,7 +37,10 @@ target/
 
 # test files
 *.tml
-*.yaml
+# YAML downloaded by integration-tests/downloadYamlConfigs.sh (not *.yaml: fixtures must not be ignored)
+integration-tests/src/test/resources/yaml/configs/
+integration-tests/test-suite/
+integration-tests/repositories/
 tests/repositories/
 
 #general
