@@ -470,19 +470,22 @@ object ComposerImpl extends Composer {
       if (metadata.tag.isDefined) a.withExplicitTag(true) else a
     }
 
-  // The presentation of a block collection whose entries start at `column`; `parent` is the
-  // open collection around it.
+  // The column where a block collection's entries start, -1 when the event has no position.
+  private def blockColumn(pos: Option[Range]): Int =
+    if (pos.isDefined) pos.get.start.column else -1
+
+  // The presentation of a block collection whose entries start at `column` (from blockColumn);
+  // `parent` is the open collection around it. Kept apart from blockColumn: a tuple of the two
+  // boxes the column on every collection.
   private def blockPresentation(
       metadata: NodeEventMetadata,
-      pos: Option[Range],
+      column: Int,
       parent: Frame
-  ): (Presentation, Int) =
-    pos match {
-      case Some(range) =>
-        val column       = range.start.column
-        val parentColumn = if ((parent eq null) || parent.column < 0) 0 else parent.column
-        (decorate(Presentation.blockCollection(column - parentColumn), metadata), column)
-      case None => (decorate(Presentation.empty, metadata), -1)
+  ): Presentation =
+    if (column < 0) decorate(Presentation.empty, metadata)
+    else {
+      val parentColumn = if ((parent eq null) || parent.column < 0) 0 else parent.column
+      decorate(Presentation.blockCollection(column - parentColumn), metadata)
     }
 
   /**
@@ -521,7 +524,11 @@ object ComposerImpl extends Composer {
             case s: EventKind.Scalar =>
               val tag = s.metadata.tag match {
                 case Some(t) => writtenTag(t, Tag.str)
-                case _       => Tag.resolveTag(s.value, new Some(s.style))
+                case _ =>
+                  Tag.resolveScalar(
+                    s.value,
+                    (s.style eq InternalStyle.DoubleQuoted) || (s.style eq InternalStyle.SingleQuoted)
+                  )
               }
               var sp = rootMarks(scalarPresentation(s), top)
               // an empty node has no place of its own: the comments go on to the next node, except
@@ -555,14 +562,10 @@ object ComposerImpl extends Composer {
                 if (ctx.comments) frame.blockComments = takeBlock(ctx)
                 stack.push(frame)
               } else {
-                val (p, column) = blockPresentation(ss.metadata, head.pos, top)
+                val column = blockColumn(head.pos)
+                val p      = blockPresentation(ss.metadata, column, top)
                 stack.push(
-                  new SeqFrame(
-                    ss.metadata.anchor,
-                    collectionTag(ss.metadata, Tag.seq),
-                    p,
-                    column
-                  )
+                  new SeqFrame(ss.metadata.anchor, collectionTag(ss.metadata, Tag.seq), p, column)
                 )
               }
             case ms: EventKind.MappingStart =>
@@ -578,14 +581,10 @@ object ComposerImpl extends Composer {
                 if (ctx.comments) frame.blockComments = takeBlock(ctx)
                 stack.push(frame)
               } else {
-                val (p, column) = blockPresentation(ms.metadata, head.pos, top)
+                val column = blockColumn(head.pos)
+                val p      = blockPresentation(ms.metadata, column, top)
                 stack.push(
-                  new MapFrame(
-                    ms.metadata.anchor,
-                    collectionTag(ms.metadata, Tag.map),
-                    p,
-                    column
-                  )
+                  new MapFrame(ms.metadata.anchor, collectionTag(ms.metadata, Tag.map), p, column)
                 )
               }
             case a: EventKind.Alias =>

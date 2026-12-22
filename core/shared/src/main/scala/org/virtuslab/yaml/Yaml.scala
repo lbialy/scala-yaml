@@ -27,14 +27,10 @@ package object yaml {
     */
   def parseYaml(str: String)(implicit
       parseSettings: ParseSettings = ParseSettings.default
-  ): Either[YamlError, Node] =
-    for {
-      parsed <- {
-        val parser = ParserImpl(Tokenizer.make(str, parseSettings.comments), parseSettings)
-        parser.getEvents().map(events => (events, parser.documentCount))
-      }
-      node <- composeOne(parsed._1, parsed._2, parseSettings)
-    } yield node
+  ): Either[YamlError, Node] = {
+    val parser = ParserImpl(Tokenizer.make(str, parseSettings.comments), parseSettings)
+    parser.getEvents().flatMap(events => composeOne(events, parser.documentCount, parseSettings))
+  }
 
   // `parseYaml` reads one document: what to do with a stream of several is a setting
   private def composeOne(

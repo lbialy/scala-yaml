@@ -136,4 +136,71 @@ class TagSuite extends munit.FunSuite {
     assertEquals(Tag.resolveTag("-abc"), Tag.str)
     assertEquals(Tag.resolveTag("+abc"), Tag.str)
   }
+
+  // resolveTag checks the common cases without the patterns; it must agree with them everywhere
+  test("resolveTag agrees with the core schema patterns") {
+    import Tag._
+    def byPatterns(value: String): Tag =
+      if (value.isEmpty || nullPattern.matches(value)) nullTag
+      else if (falsePattern.matches(value) || truePattern.matches(value)) boolean
+      else if (int10Pattern.matches(value) || int8Pattern.matches(value)) int
+      else if (int16Pattern.matches(value)) int
+      else if (floatPattern.matches(value) || minusInfinity.matches(value)) float
+      else if (plusInfinity.matches(value) || nan.matches(value)) float
+      else str
+    val alphabet = "019-+.eExoaAnNulLtTrRfFsS~ "
+    val short = for {
+      n <- 1 to 3
+      s <- Iterator
+        .fill(n)(alphabet)
+        .foldLeft(Iterator(""))((acc, cs) => acc.flatMap(p => cs.iterator.map(p + _)))
+    } yield s
+    val curated = List(
+      "null",
+      "Null",
+      "NULL",
+      "nulls",
+      "nUll",
+      "~~",
+      "true",
+      "True",
+      "TRUE",
+      "tRue",
+      "trues",
+      "false",
+      "False",
+      "FALSE",
+      "fALSE",
+      "-",
+      "+",
+      "--1",
+      "+-1",
+      "-+1",
+      "0o",
+      "0o8",
+      "0x",
+      "0xG",
+      "0xff",
+      "0XFF",
+      "1_000",
+      "1.",
+      "1.5e3",
+      "1e",
+      "-.inf",
+      "+.inf",
+      ".inf",
+      "-.Inf",
+      ".NaN",
+      "nan",
+      ".nan ",
+      " 1",
+      "1 ",
+      "١٢٣",
+      "12345678901234567890",
+      "name",
+      "title",
+      "type"
+    )
+    for (v <- short.iterator ++ curated.iterator) assertEquals(resolveTag(v), byPatterns(v), v)
+  }
 }

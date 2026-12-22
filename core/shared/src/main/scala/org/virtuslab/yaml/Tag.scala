@@ -42,33 +42,42 @@ object Tag {
 
   def resolveTag(value: String, style: Option[ScalarStyle] = None): Tag =
     if (value eq null) nullTag
-    else if (style.exists(s => s == DoubleQuoted || s == SingleQuoted)) str
-    else if (value.isEmpty) nullTag
+    else if (style.isDefined && ((style.get eq DoubleQuoted) || (style.get eq SingleQuoted))) str
+    else resolvePlain(value)
+
+  /** The tag of a parsed scalar: `str` when it was quoted, otherwise as [[resolveTag]]. */
+  private[yaml] def resolveScalar(value: String, quoted: Boolean): Tag =
+    if (quoted) str else resolvePlain(value)
+
+  // The core schema without regular expressions for the common cases: the null and boolean words
+  // and decimal integers. The rest falls back to the patterns above, which stay the definition.
+  private def resolvePlain(value: String): Tag =
+    if (value.isEmpty) nullTag
     else {
       value.charAt(0) match {
         case 'n' | 'N' | '~' =>
-          if (nullPattern.matches(value)) nullTag
+          if (isNullWord(value)) nullTag
           else str
         case 'f' | 'F' =>
-          if (falsePattern.matches(value)) boolean
+          if (value == "false" || value == "False" || value == "FALSE") boolean
           else str
         case 't' | 'T' =>
-          if (truePattern.matches(value)) boolean
+          if (value == "true" || value == "True" || value == "TRUE") boolean
           else str
         case '-' =>
-          if (int10Pattern.matches(value)) int
+          if (isInt10(value)) int
           else if (floatPattern.matches(value)) float
           else if (minusInfinity.matches(value)) float
           else str
         case '+' =>
-          if (int10Pattern.matches(value)) int
+          if (isInt10(value)) int
           else if (floatPattern.matches(value)) float
           else if (plusInfinity.matches(value)) float
           else str
         case '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' =>
-          if (int10Pattern.matches(value)) int
-          else if (int8Pattern.matches(value)) int
-          else if (int16Pattern.matches(value)) int
+          if (isInt10(value)) int
+          else if (value.startsWith("0o") && int8Pattern.matches(value)) int
+          else if (value.startsWith("0x") && int16Pattern.matches(value)) int
           else if (floatPattern.matches(value)) float
           else str
         case '.' =>
@@ -79,4 +88,20 @@ object Tag {
         case _ => str
       }
     }
+
+  // nullPattern for a non-empty value
+  private def isNullWord(value: String): Boolean =
+    value == "null" || value == "Null" || value == "NULL" || value == "~"
+
+  // int10Pattern: [-+]?[0-9]+
+  private def isInt10(value: String): Boolean = {
+    val n     = value.length
+    val first = value.charAt(0)
+    var i     = if (first == '-' || first == '+') 1 else 0
+    if (i == n) false
+    else {
+      while (i < n && { val c = value.charAt(i); c >= '0' && c <= '9' }) i += 1
+      i == n
+    }
+  }
 }

@@ -123,10 +123,10 @@ private[yaml] object OrderedNodeMap {
       else if (size <= PairwiseLimit) {
         var i = 1
         while (i < size) {
-          val key = arr(2 * i)
+          val key = arr(2 * i).asInstanceOf[Node]
           var j   = 0
           while (j < i) {
-            if (arr(2 * j) == key) return key.asInstanceOf[Node]
+            if (sameKey(arr(2 * j).asInstanceOf[Node], key)) return key
             j += 1
           }
           i += 1
@@ -141,7 +141,7 @@ private[yaml] object OrderedNodeMap {
           var s   = slot(key, mask)
           var at  = slots(s)
           while (at != 0) {
-            if (arr(2 * (at - 1)) == key) return key
+            if (sameKey(arr(2 * (at - 1)).asInstanceOf[Node], key)) return key
             s = (s + 1) & mask
             at = slots(s)
           }
@@ -166,7 +166,7 @@ private[yaml] object OrderedNodeMap {
           val key = arr(2 * i).asInstanceOf[Node]
           var s   = slot(key, mask)
           var at  = slots(s)
-          while ((at != 0) && !(out(2 * (at - 1)) == key)) {
+          while ((at != 0) && !sameKey(out(2 * (at - 1)).asInstanceOf[Node], key)) {
             s = (s + 1) & mask
             at = slots(s)
           }
@@ -182,6 +182,18 @@ private[yaml] object OrderedNodeMap {
         arr = out
         size = kept
       }
+
+    // Node equality without `==` on AnyRef, which goes through BoxesRunTime.equals; most keys
+    // are scalars, and two different keys mostly differ in the length of their strings
+    private def sameKey(a: Node, b: Node): Boolean =
+      (a eq b) || (a match {
+        case sa: Node.ScalarNode =>
+          b match {
+            case sb: Node.ScalarNode => sa.value.equals(sb.value) && sa.tag.equals(sb.tag)
+            case _                   => false
+          }
+        case _ => a.equals(b)
+      })
 
     // open addressing over entry numbers (+1; 0 is free), at least twice as many slots as entries
     private def newSlots(): Array[Int] = {
