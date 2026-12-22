@@ -140,10 +140,13 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
   /**
    * Appends a token that may start an implicit key (scalar, anchor, tag, alias): when a simple
    * key is allowed here the token becomes the candidate, and no other token can until a `:` or a
-   * new line. `start` is where the token began.
+   * new line. The range of the token starts where the token began.
    */
-  private def appendKeyToken(queue: mutable.ArrayDeque[Token], token: Token, start: Range): Unit = {
-    if (ctx.allowSimpleKey) ctx.saveSimpleKey(start)
+  private def appendKeyToken(queue: mutable.ArrayDeque[Token], token: Token): Unit = {
+    if (ctx.allowSimpleKey) {
+      val start = token.range
+      ctx.saveSimpleKey(start.startOffset, start.startLine, start.startColumn)
+    }
     ctx.allowSimpleKey = false
     queue.append(token)
   }
@@ -179,7 +182,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
     if (closedBlockTokens ne Nil) queue.appendAll(closedBlockTokens)
     (in.peek(): @switch) match {
       case '[' =>
-        if (ctx.allowSimpleKey) ctx.saveSimpleKey(in.range)
+        if (ctx.allowSimpleKey) ctx.saveSimpleKey(in.offset, in.line, in.column)
         in.skipCharacter()
         ctx.enterFlowSequence
         ctx.allowKeys()
@@ -192,7 +195,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
         queue.append(new Token(FlowSequenceEnd, in.range))
         ctx.jsonLikeTokens = ctx.tokensScanned
       case '{' =>
-        if (ctx.allowSimpleKey) ctx.saveSimpleKey(in.range)
+        if (ctx.allowSimpleKey) ctx.saveSimpleKey(in.offset, in.line, in.column)
         in.skipCharacter()
         ctx.enterFlowMapping
         ctx.allowKeys()
@@ -206,11 +209,11 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
         ctx.jsonLikeTokens = ctx.tokensScanned
       case '&' =>
         val anchorToken = parseAnchorToken(false)
-        appendKeyToken(queue, anchorToken, anchorToken.range)
+        appendKeyToken(queue, anchorToken)
       case '!' =>
         val range = in.range
         val tag   = new Tag(scanTag())
-        appendKeyToken(queue, new Token(tag, range), range)
+        appendKeyToken(queue, new Token(tag, range))
       case '%' =>
         val range = in.range
         // a directive is a line of its own, before a document (YAML 1.2.2, 6.8)
@@ -316,11 +319,16 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
             readScalar()
         }
 
-        val range = in.range
+        val offset = in.offset
+        val line   = in.line
+        val column = in.column
         in.skipCharacter() // skip opening double quote
         val scalarToken =
-          new Token(Scalar(readScalar(), ScalarStyle.DoubleQuoted), range.withEndPos(in.pos))
-        appendKeyToken(queue, scalarToken, range)
+          new Token(
+            Scalar(readScalar(), ScalarStyle.DoubleQuoted),
+            in.rangeFrom(offset, line, column)
+          )
+        appendKeyToken(queue, scalarToken)
         ctx.jsonLikeTokens = ctx.tokensScanned
       case '\'' =>
         val sb = new java.lang.StringBuilder
@@ -349,17 +357,22 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
             readScalar()
         }
 
-        val range = in.range
+        val offset = in.offset
+        val line   = in.line
+        val column = in.column
         in.skipCharacter() // skip single quote
         val scalarToken =
-          new Token(Scalar(readScalar(), ScalarStyle.SingleQuoted), range.withEndPos(in.pos))
-        appendKeyToken(queue, scalarToken, range)
+          new Token(
+            Scalar(readScalar(), ScalarStyle.SingleQuoted),
+            in.rangeFrom(offset, line, column)
+          )
+        appendKeyToken(queue, scalarToken)
         ctx.jsonLikeTokens = ctx.tokensScanned
       case '|' => queue.append(scanBlockScalar(folded = false))
       case '>' => queue.append(scanBlockScalar(folded = true))
       case '*' =>
         val aliasToken = parseAnchorToken(true)
-        appendKeyToken(queue, aliasToken, aliasToken.range)
+        appendKeyToken(queue, aliasToken)
       case ',' =>
         in.skipCharacter()
         ctx.removeSimpleKey()
@@ -387,19 +400,19 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
           val mappingValueToken = new Token(MappingValue, in.range)
           if (explicitValue) allowCompactCollection()
           else if (ctx.hasSimpleKey) {
-            val keyStart = ctx.simpleKeyStart
-            val start    = keyStart.start
-            val index    = ctx.simpleKeyIndex
+            val index  = ctx.simpleKeyIndex
+            val column = ctx.simpleKeyColumn
             ctx.takeSimpleKey()
             queue.insert(index, new Token(MappingKey, in.range))
-            if (ctx.isInBlockCollection && ctx.indent < start.column) {
-              if (start.line == documentStartLine) {
+            if (ctx.isInBlockCollection && ctx.indent < column) {
+              val keyStart = ctx.simpleKeyStart
+              if (keyStart.startLine == documentStartLine) {
                 throw ScannerError.from(
                   "Block mapping is not allowed on the document start line",
                   mappingValueToken
                 )
               }
-              ctx.addIndent(start.column)
+              ctx.addIndent(column)
               queue.insert(index, new Token(MappingStart, keyStart))
             }
           } else ctx.inExplicitFlowKey = false // the value of a `?` key, or of an empty one
@@ -529,13 +542,17 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
             else str.substring(from, in.offset)
           }
 
-          val range     = in.range
-          val startLine = in.line
+          val offset = in.offset
+          val line   = in.line
+          val column = in.column
           val scalarToken =
-            new Token(Scalar(readScalar().trim, ScalarStyle.Plain), range.withEndPos(in.pos))
-          appendKeyToken(queue, scalarToken, range)
+            new Token(
+              Scalar(readScalar().trim, ScalarStyle.Plain),
+              in.rangeFrom(offset, line, column)
+            )
+          appendKeyToken(queue, scalarToken)
           // a scalar that ended on a later line has consumed the line break
-          if (in.line != startLine) ctx.allowKeys()
+          if (in.line != line) ctx.allowKeys()
         }
     }
   }

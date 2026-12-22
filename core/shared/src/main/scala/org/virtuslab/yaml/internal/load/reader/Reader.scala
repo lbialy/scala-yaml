@@ -27,6 +27,12 @@ trait Reader {
   def pos: Position
   def range: Range
 
+  /** The range without an end that starts at a position the reader has passed. */
+  def rangeAt(offset: Int, line: Int, column: Int): Range
+
+  /** The range from a position the reader has passed up to the cursor. */
+  def rangeFrom(offset: Int, line: Int, column: Int): Range
+
   /** Skips one character, or one whole line break (LF, CR or CRLF). */
   def skipCharacter(): Unit
   def skipN(n: Int): Unit
@@ -71,7 +77,13 @@ private[yaml] class StringReader(in: String) extends Reader {
 
   override def pos = new Position(offset, line, column)
 
-  override def range = new Range(pos, lines, None)
+  override def range = rangeAt(offset, line, column)
+
+  override def rangeAt(offset: Int, line: Int, column: Int): Range =
+    new Range(offset, line, column, lines, Range.NoEnd, 0, 0)
+
+  override def rangeFrom(offset: Int, line: Int, column: Int): Range =
+    new Range(offset, line, column, lines, this.offset, this.line, this.column)
 
   override def peek(n: Int = 0): Int = {
     val i = offset + n

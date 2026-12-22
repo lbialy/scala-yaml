@@ -10,26 +10,46 @@ final case class Position(
 
 /**
  * Where something is in the input. It has the members of a case class with the fields `start`,
- * `input` (the lines of the whole input) and `end`, but it splits the input into lines only when
- * they are asked for: a parsed document has a range per token, and needs the lines for the message
- * of an error only.
+ * `input` (the lines of the whole input) and `end`, but a parsed document has a range per token,
+ * so it is kept small: the two positions are stored as numbers, and the input is split into lines
+ * only when the message of an error asks for them.
  */
 final class Range private[yaml] (
-    val start: Position,
+    private[yaml] val startOffset: Int,
+    private[yaml] val startLine: Int,
+    private[yaml] val startColumn: Int,
     private val source: InputLines,
-    val end: Option[Position]
+    private val endOffset: Int, // Range.NoEnd when there is no end
+    private val endLine: Int,
+    private val endColumn: Int
 ) extends Product
     with Serializable {
 
+  private def this(start: Position, source: InputLines, end: Option[Position]) =
+    this(
+      start.offset,
+      start.line,
+      start.column,
+      source,
+      if (end.isDefined) end.get.offset else Range.NoEnd,
+      if (end.isDefined) end.get.line else 0,
+      if (end.isDefined) end.get.column else 0
+    )
+
   def this(start: Position, input: Vector[String], end: Option[Position] = None) =
     this(start, new InputLines(null, input), end)
+
+  def start: Position = new Position(startOffset, startLine, startColumn)
+
+  def end: Option[Position] =
+    if (endOffset == Range.NoEnd) None else new Some(new Position(endOffset, endLine, endColumn))
 
   /** The lines of the input. */
   def input: Vector[String] = source.lines
 
   def errorMsg: String = {
-    val msg    = input(start.line)
-    val spaces = start.column
+    val msg    = input(startLine)
+    val spaces = startColumn
     s"""|$msg
         |${" " * spaces}^""".stripMargin
   }
@@ -41,13 +61,24 @@ final class Range private[yaml] (
   ): Range =
     new Range(start, if (input eq null) source else new InputLines(null, input), end)
 
-  def withEndPos(end: Position): Range = new Range(start, source, new Some(end))
+  def withEndPos(end: Position): Range =
+    new Range(
+      startOffset,
+      startLine,
+      startColumn,
+      source,
+      end.offset,
+      end.line,
+      end.column
+    )
 
-  def show: String = s"Position(${start.line}, ${start.column}), offset ${start.offset}"
+  def show: String = s"Position($startLine, $startColumn), offset $startOffset"
 
   override def equals(other: Any): Boolean = other match {
     case that: Range =>
-      (this eq that) || (start == that.start && end == that.end &&
+      (this eq that) || (startOffset == that.startOffset && startLine == that.startLine &&
+        startColumn == that.startColumn && endOffset == that.endOffset &&
+        endLine == that.endLine && endColumn == that.endColumn &&
         ((source eq that.source) || input == that.input))
     case _ => false
   }
@@ -76,6 +107,9 @@ final class Range private[yaml] (
 }
 
 object Range {
+  // no position of an input is negative
+  private[yaml] final val NoEnd = Int.MinValue
+
   def apply(start: Position, input: Vector[String], end: Option[Position] = None): Range =
     new Range(start, input, end)
 

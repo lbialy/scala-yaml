@@ -475,7 +475,7 @@ object ComposerImpl extends Composer {
 
   // The column where a block collection's entries start, -1 when the event has no position.
   private def blockColumn(pos: Option[Range]): Int =
-    if (pos.isDefined) pos.get.start.column else -1
+    if (pos.isDefined) pos.get.startColumn else -1
 
   // The presentation of a block collection whose entries start at `column` (from blockColumn);
   // `parent` is the open collection around it. Kept apart from blockColumn: a tuple of the two
