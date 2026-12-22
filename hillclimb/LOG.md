@@ -9,6 +9,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 |---|---|---|---|
 | E1 skip runs of indentation spaces | ACCEPTED 5986e81 | -0.27% | +7.48% |
 | E2 split the input into lines only when an error message needs them | ACCEPTED 9957e88 | +12.85% | +10.35% |
+| E3 store the positions of a range as numbers in one object | ACCEPTED 1141f80 | +6.08% | +13.56% |
 
 ### Position against the targets
 
@@ -60,3 +61,11 @@ JVM:    score +12.85%; events core +24.41% (faster, B/op -11.37%); events dynami
 Native: score +10.35%; events core +7.38% (faster, B/op -4.94%); events dynamics +21.37% (faster, B/op -4.95%); events TC57 +5.66% (overlap, B/op -4.60%); node core +9.73% (faster, B/op -4.22%); node dynamics +6.40% (overlap, B/op -4.26%); node TC57 +12.33% (faster, B/op -3.95%)
 Tests: pass (new `RangeSuite`)
 Notes: the biggest single item of the profile, and it was pure waste. Memory held by a parsed document drops as well (no second copy of the lines).
+
+## E3 — Store the positions of a range as numbers in one object — ACCEPTED 1141f80
+Hypothesis: `in.range` allocates a `Position` and a `Range` per token; a scalar token costs five objects (112 bytes on the JVM) for its range alone, which one object of 40 bytes can hold.
+Change: `Range.scala` (six `Int` fields; `start` and `end` are now computed), `Reader.scala` (`rangeAt`, `rangeFrom`), `TokenizerContext.scala` (the simple key table stores offset, line and column), `Tokenizer.scala`, `Composer.scala` (`blockColumn`).
+JVM:    score +6.08%; events core +3.52% (overlap, B/op -13.36%); events dynamics +4.14% (faster, B/op -14.51%); events TC57 +3.02% (faster, B/op -14.18%); node core +8.32% (faster, B/op -11.78%); node dynamics +8.78% (faster, B/op -12.90%); node TC57 +8.88% (faster, B/op -12.57%)
+Native: score +13.56%; events core +10.58% (faster, B/op -16.70%); events dynamics +8.01% (faster, B/op -18.01%); events TC57 +28.60% (faster, B/op -18.02%); node core +11.84% (faster, B/op -14.16%); node dynamics +16.90% (faster, B/op -15.39%); node TC57 +6.82% (faster, B/op -15.38%)
+Tests: pass; differential fuzzing against 5986e81 (400,000 mutated yaml-test-suite inputs; events, nodes, errors and positions, comments on and off): 0 differences
+Notes: no public change beyond E2: `start` and `end` have the same types, they were `val`s and are `def`s. From here on every experiment is also fuzzed against the branch start.
