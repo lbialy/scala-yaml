@@ -304,16 +304,12 @@ object PresenterImpl extends Presenter {
     // `&anchor !tag` of a node, or null
     def properties(metadata: NodeEventMetadata): String = {
       val anchor = metadata.anchor
-      val tag    = metadata.tag.collect { case c: CustomTag => tagText(c.value) }
+      val tag    = metadata.tag.collect { case c: CustomTag => TagFormat.format(c.value) }
       if (anchor.isEmpty && tag.isEmpty) null
       else if (tag.isEmpty) "&" + anchor.get.anchor
       else if (anchor.isEmpty) tag.get
       else "&" + anchor.get.anchor + " " + tag.get
     }
-
-    // local tags (`!foo`, `!<...>`) as they are; others (already resolved) in the verbatim form
-    def tagText(value: String): String =
-      if (value.startsWith("!")) value else "!<" + value + ">"
 
     def serializeEmptyCollection(flow: String, metadata: NodeEventMetadata): Unit = {
       val c = comments(metadata)
@@ -415,9 +411,9 @@ object PresenterImpl extends Presenter {
       if (s.metadata.anchor.isDefined)
         sb.append('&').append(s.metadata.anchor.get.anchor).append(' ')
       s.metadata.tag match {
-        case Some(t: CustomTag) => sb.append(tagText(t.value)).append(' ')
+        case Some(t: CustomTag) => sb.append(TagFormat.format(t.value)).append(' ')
         case Some(t: CoreSchemaTag) if s.metadata.presentation.explicitTag =>
-          sb.append("!!").append(t.value.stripPrefix("tag:yaml.org,2002:")).append(' ')
+          sb.append(TagFormat.format(t.value)).append(' ')
         case _ =>
       }
       val value  = s.value
@@ -483,7 +479,13 @@ object PresenterImpl extends Presenter {
     // a value written as nothing: `key:` with no value, `-` with no element
     def isBareEmpty(s: Scalar): Boolean =
       s.value.isEmpty && !s.metadata.presentation.isEmpty && (s.style eq ScalarStyle.Plain) &&
-        s.metadata.anchor.isEmpty && s.metadata.tag.forall(_ == Tag.nullTag)
+        s.metadata.anchor.isEmpty && !s.metadata.presentation.explicitTag &&
+        s.metadata.tag.forall(_ == Tag.nullTag)
+
+    // Whether a plain scalar can hold `s`: what `requiresDoubleQuoting` finds besides that is
+    // that an untagged `s` would not read as a string, which does not matter next to a tag.
+    def fitsPlain(s: String): Boolean =
+      !requiresDoubleQuoting(s) || Tag.resolveTag(s) != Tag.str
 
     def serializeScalar(s: Scalar, key: Boolean = false, flow: Boolean = false) = {
       if (s.metadata.anchor.isDefined)
@@ -496,12 +498,12 @@ object PresenterImpl extends Presenter {
       // a tag that was written (`!!str 12`) says what the value is: no quoting is needed
       val explicitCore =
         faithful && s.metadata.presentation.explicitTag && tag.exists(_.isInstanceOf[CoreSchemaTag])
-      if (custom) sb.append(tagText(tag.get.value)).append(' ')
-      if (explicitCore) {
-        sb.append("!!").append(tag.get.value.stripPrefix("tag:yaml.org,2002:")).append(' ')
-      }
-      if (explicitCore && (style eq ScalarStyle.Plain) && !value.isEmpty && !hasLineBreak(value))
-        sb.append(value)
+      if (custom || explicitCore) sb.append(TagFormat.format(tag.get.value)).append(' ')
+      val props = s.metadata.anchor.isDefined || custom || explicitCore
+      if (
+        faithful && (custom || explicitCore) && (style eq ScalarStyle.Plain) &&
+        fitsPlain(value) && !(flow && hasFlowIndicator(value))
+      ) sb.append(value)
       else if (custom || tag.isEmpty || tag.contains(Tag.str) || explicitCore) {
         if (faithful && (style eq ScalarStyle.SingleQuoted)) {
           // as written, but a single-quoted scalar cannot hold escapes: a line break or a
@@ -515,13 +517,13 @@ object PresenterImpl extends Presenter {
         else if (style eq ScalarStyle.Plain) sb.append(value)
         else if (style eq ScalarStyle.SingleQuoted) escapeSingleQuoted(value)
       } else if (tag.contains(Tag.nullTag)) {
-        if (faithful && (style eq ScalarStyle.Plain) && !(value.isEmpty && (flow || key)))
+        if (faithful && (style eq ScalarStyle.Plain) && !(value.isEmpty && !props && (flow || key)))
           sb.append(value)
         else sb.append(if (key) "!!null \"\"" else "!!null")
       } else sb.append(value)
+      // nothing after the properties: as a key, the space keeps the `:` out of them
+      if (props && !key && sb.charAt(sb.length() - 1) == ' ') sb.setLength(sb.length() - 1)
     }
-
-    def hasLineBreak(s: String): Boolean = s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0
 
     def hasFlowIndicator(s: String): Boolean =
       s.indexOf(',') >= 0 || s.indexOf('[') >= 0 || s.indexOf(']') >= 0 ||
