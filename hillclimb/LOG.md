@@ -10,6 +10,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E1 skip runs of indentation spaces | ACCEPTED 5986e81 | -0.27% | +7.48% |
 | E2 split the input into lines only when an error message needs them | ACCEPTED 9957e88 | +12.85% | +10.35% |
 | E3 store the positions of a range as numbers in one object | ACCEPTED 1141f80 | +6.08% | +13.56% |
+| E4 cut single-line plain scalars out of the input without a builder | ACCEPTED e14c047 | +14.26% | +9.11% |
 
 ### Position against the targets
 
@@ -69,3 +70,11 @@ JVM:    score +6.08%; events core +3.52% (overlap, B/op -13.36%); events dynamic
 Native: score +13.56%; events core +10.58% (faster, B/op -16.70%); events dynamics +8.01% (faster, B/op -18.01%); events TC57 +28.60% (faster, B/op -18.02%); node core +11.84% (faster, B/op -14.16%); node dynamics +16.90% (faster, B/op -15.39%); node TC57 +6.82% (faster, B/op -15.38%)
 Tests: pass; differential fuzzing against 5986e81 (400,000 mutated yaml-test-suite inputs; events, nodes, errors and positions, comments on and off): 0 differences
 Notes: no public change beyond E2: `start` and `end` have the same types, they were `val`s and are `def`s. From here on every experiment is also fuzzed against the branch start.
+
+## E4 — Cut single-line plain scalars out of the input without a builder — ACCEPTED e14c047
+Hypothesis: nearly every plain value ends at a line break, and took the multi-line path: builder, copy, fold (append a space), `toString`, `trim` (copy again). Looking past the break first needs one `substring`.
+Change: `Tokenizer.scala`: `scanPlainScalar`, `continuesPlain`, `trimmedEnd`, `skipPlainLine` as methods of their own instead of closures in `scanTokens`; `foldFlowBreak` split into `skipFlowBreak` (consume, count empty lines) and the append.
+JVM:    score +14.26%; events core +10.79% (faster, B/op -13.85%); events dynamics +11.24% (faster, B/op -13.45%); events TC57 +7.35% (faster, B/op -14.49%); node core +9.95% (faster, B/op -12.00%); node dynamics +26.78% (faster, B/op -11.73%); node TC57 +20.69% (faster, B/op -12.61%)
+Native: score +9.11%; events core +6.76% (faster, B/op -10.82%); events dynamics +9.08% (faster, B/op -10.03%); events TC57 -1.02% (overlap, B/op -11.99%); node core +8.52% (faster, B/op -8.91%); node dynamics +6.70% (faster, B/op -8.31%); node TC57 +26.39% (faster, B/op -9.92%)
+Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
+Notes: also makes `scanTokens` smaller, which was a hint of the brief.
