@@ -1,0 +1,27 @@
+---
+# four-space indentation, sequences at the column of their key
+server:
+    host: localhost
+    port: 8080
+    tags:
+    - alpha
+    - beta
+    options: {verbose: true, retries: 3}
+empty:
+nothing: null
+tilde: ~
+flag: yes
+quoted: "tab\there"
+apostrophe: 'it''s'
+forced: !!str 123
+anchors:
+    base: &base
+        a: 1
+    copy: *base
+list:
+- item
+- - nested
+  - seq
+- {inline: map}
+- [flow, seq]
+...

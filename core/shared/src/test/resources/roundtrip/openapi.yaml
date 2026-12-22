@@ -1,0 +1,37 @@
+openapi: 3.0.3
+info:
+  title: Pet API
+  version: 1.0.0
+  description: >-
+    A small API for pets and their owners.
+
+    Second paragraph.
+servers:
+  - url: https://api.example.com/v1
+paths:
+  /pets:
+    get:
+      summary: List pets
+      operationId: listPets
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+      responses:
+        '200':
+          description: OK
+        default:
+          description: Unexpected error
+components:
+  schemas:
+    Pet:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string

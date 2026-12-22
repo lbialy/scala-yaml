@@ -1,0 +1,43 @@
+# Local development stack
+version: "3.9"
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"   # rotate often
+    max-file: "3"
+
+services:
+  web:
+    image: "nginx:1.25-alpine"
+    ports:
+      - "8080:80"
+      - "8443:443"   # TLS
+    environment:
+      - NGINX_HOST=example.com
+      - NGINX_PORT=80
+    logging: *default-logging
+    depends_on:
+      - api
+
+  # The application server
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    command: ["npm", "run", "start"]
+    environment:
+      DATABASE_URL: postgres://db:5432/app
+      LOG_LEVEL: info
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      retries: 3
+    volumes:
+      - ./api:/usr/src/app
+      - node_modules:/usr/src/app/node_modules
+
+volumes:
+  node_modules: {}
+  db-data:
+# end of file
