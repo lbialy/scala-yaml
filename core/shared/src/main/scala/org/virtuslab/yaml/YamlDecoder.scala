@@ -70,11 +70,17 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
 
   def apply[T](
       pf: PartialFunction[Node, Either[ConstructError, T]]
+  )(implicit classTag: ClassTag[T]): YamlDecoder[T] = withSettings[T](_ => pf)
+
+  // like `apply`, for decoders that hand the settings on to the decoders of their elements
+  private def withSettings[T](
+      f: LoadSettings => PartialFunction[Node, Either[ConstructError, T]]
   )(implicit classTag: ClassTag[T]): YamlDecoder[T] =
     new YamlDecoder[T] {
       override def construct(
           node: Node
-      )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
+      )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] = {
+        val pf = f(settings)
         if (node.tag == Tag.nullTag)
           Left(
             ConstructError.from(
@@ -92,6 +98,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
                   |""".stripMargin
             )
           )
+      }
     }
 
   private def cannotParse(value: Any, tpe: String, node: Node) = ConstructError.from(
@@ -191,7 +198,17 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
         .map(ConstructError.from(_, "BigDecimal", s))
   }
 
+  /**
+   * Decodes by tag: the core schema tags to the corresponding Scala values, any other tag with the
+   * constructor that [[LoadSettings]] registers for it. Without one, a collection decodes by its
+   * shape (`Map[Any, Any]` or `Seq[Any]`) and a scalar is an error.
+   */
   implicit def forAny: YamlDecoder[Any] = new YamlDecoder[Any] {
+    private def constructMap(node: Node)(implicit settings: LoadSettings) =
+      implicitly[YamlDecoder[Map[Any, Any]]].construct(node)
+    private def constructSeq(node: Node)(implicit settings: LoadSettings) =
+      implicitly[YamlDecoder[Seq[Any]]].construct(node)
+
     def construct(node: Node)(implicit settings: LoadSettings = LoadSettings.empty) = node match {
       case ScalarNode(_, Tag.nullTag) =>
         Right(None)
@@ -213,15 +230,14 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
           .construct(node)
       case ScalarNode(value, Tag.str) =>
         Right(value)
-      case MappingNode(mappings, Tag.map) =>
-        val decoder = implicitly[YamlDecoder[Map[Any, Any]]]
-        decoder.construct(node)
-      case SequenceNode(seq, Tag.seq) =>
-        val decoder = implicitly[YamlDecoder[Seq[Any]]]
-        decoder.construct(node)
+      case MappingNode(_, Tag.map)  => constructMap(node)
+      case SequenceNode(_, Tag.seq) => constructSeq(node)
       case _ =>
         settings.constructors.get(node.tag) match {
           case Some(decoder) => decoder.construct(node)
+          // a collection with a tag nobody constructs is what its shape says
+          case None if node.isInstanceOf[MappingNode]  => constructMap(node)
+          case None if node.isInstanceOf[SequenceNode] => constructSeq(node)
           case None =>
             Left(
               ConstructError.from(
@@ -245,10 +261,10 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
         else c.construct(node).map(Option(_))
     }
 
-  private def constructFromNodes[T](nodes: Seq[Node])(implicit
+  private def constructFromNodes[T](nodes: Seq[Node], settings: LoadSettings)(implicit
       c: YamlDecoder[T]
   ): Either[ConstructError, Seq[T]] = {
-    val constructed = nodes.map(c.construct(_))
+    val constructed = nodes.map(c.construct(_)(settings))
 
     constructed.partitionMap(identity) match {
       case (Nil, rights) => Right(rights)
@@ -256,41 +272,43 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     }
   }
 
-  implicit def forList[T](implicit c: YamlDecoder[T]): YamlDecoder[List[T]] = YamlDecoder {
-    case SequenceNode(nodes, _) =>
-      constructFromNodes[T](nodes).map(_.toList)
+  implicit def forList[T](implicit c: YamlDecoder[T]): YamlDecoder[List[T]] = withSettings {
+    settings =>
+      { case SequenceNode(nodes, _) => constructFromNodes[T](nodes, settings).map(_.toList) }
   }
 
-  implicit def forSeq[T](implicit c: YamlDecoder[T]): YamlDecoder[Seq[T]] = YamlDecoder {
-    case SequenceNode(nodes, _) =>
-      constructFromNodes[T](nodes)
+  implicit def forSeq[T](implicit c: YamlDecoder[T]): YamlDecoder[Seq[T]] = withSettings {
+    settings =>
+      { case SequenceNode(nodes, _) => constructFromNodes[T](nodes, settings) }
   }
 
-  implicit def forSet[T](implicit c: YamlDecoder[T]): YamlDecoder[Set[T]] = YamlDecoder {
-    case SequenceNode(nodes, _) =>
-      constructFromNodes[T](nodes).map(_.toSet)
+  implicit def forSet[T](implicit c: YamlDecoder[T]): YamlDecoder[Set[T]] = withSettings {
+    settings =>
+      { case SequenceNode(nodes, _) => constructFromNodes[T](nodes, settings).map(_.toSet) }
   }
 
   implicit def forMap[K, V](implicit
       keyDecoder: YamlDecoder[K],
       valueDecoder: YamlDecoder[V]
-  ): YamlDecoder[Map[K, V]] = YamlDecoder { case MappingNode(mappings, _) =>
-    val decoded: Seq[
-      Either[ConstructError, (K, V)]
-    ] = mappings.toSeq
-      .map { case (key, value) =>
-        (keyDecoder.construct(key) -> valueDecoder.construct(value))
-      }
-      .map { case (key, value) =>
-        for {
-          k <- key
-          v <- value
-        } yield (k -> v)
-      }
+  ): YamlDecoder[Map[K, V]] = withSettings { settings =>
+    { case MappingNode(mappings, _) =>
+      val decoded: Seq[
+        Either[ConstructError, (K, V)]
+      ] = mappings.toSeq
+        .map { case (key, value) =>
+          (keyDecoder.construct(key)(settings) -> valueDecoder.construct(value)(settings))
+        }
+        .map { case (key, value) =>
+          for {
+            k <- key
+            v <- value
+          } yield (k -> v)
+        }
 
-    decoded.partitionMap(identity) match {
-      case (lefts, _) if lefts.nonEmpty => Left(lefts.head)
-      case (_, rights)                  => Right(rights.toMap)
+      decoded.partitionMap(identity) match {
+        case (lefts, _) if lefts.nonEmpty => Left(lefts.head)
+        case (_, rights)                  => Right(rights.toMap)
+      }
     }
   }
 

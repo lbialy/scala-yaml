@@ -304,7 +304,7 @@ object PresenterImpl extends Presenter {
     // `&anchor !tag` of a node, or null
     def properties(metadata: NodeEventMetadata): String = {
       val anchor = metadata.anchor
-      val tag    = metadata.tag.collect { case c: CustomTag => TagFormat.format(c.value) }
+      val tag    = metadata.tag.map(t => TagFormat.format(t.value))
       if (anchor.isEmpty && tag.isEmpty) null
       else if (tag.isEmpty) "&" + anchor.get.anchor
       else if (anchor.isEmpty) tag.get

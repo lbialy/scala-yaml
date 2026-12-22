@@ -328,6 +328,13 @@ Rules settled while implementing the scanner and parser side (#21, group B done)
 - Percent escapes are decoded as UTF-8 in every shorthand suffix, the primary handle included; `+` is a plus. A verbatim tag is not decoded (the spec delivers it as it is).
 - A node has at most one tag; an alias has none. A handle has at most one `%TAG` directive per document.
 
+Rules settled for the node model and the printer (#19, #20 done):
+
+- In a shorthand the printer percent-encodes what a suffix cannot hold (`!a%20b`, and `!e%21a` for the local tag `!e!a`, which would otherwise be a handle). Verbatim tags are not decoded on reading, so a URI with white space or `>` in it (only a `%TAG` suffix with escapes can make one) has no exact form and is written encoded.
+- A tagged plain scalar keeps its plain style (`!foo 12`), and a tagged empty node is written as its tag alone (`a: !foo`, as a key `!foo : x`).
+- `!` leaves no trace in the node except `explicitTag`: `! 12` prints as `!!str 12`, `! [1]` as `!!seq [1]`.
+- In `forAny` a constructor registered in `LoadSettings` for a collection's tag comes first, then the shape. A scalar with an unknown tag is still an error.
+
 **Keys.**
 
 - Explicit keys (`? k`), collections as keys (block and flow), and empty keys (`: v`, `{ : v }`) are all supported, following the YAML 1.2.2 productions. An empty key composes to the empty null scalar (`ScalarNode("", !!null)`), as an empty value does.

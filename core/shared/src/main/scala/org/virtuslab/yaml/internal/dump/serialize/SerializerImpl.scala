@@ -1,7 +1,6 @@
 package org.virtuslab.yaml.internal.dump.serialize
 
 import scala.collection.mutable.Builder
-import org.virtuslab.yaml.CustomTag
 import org.virtuslab.yaml.Node
 import org.virtuslab.yaml.ScalarStyle
 import org.virtuslab.yaml.internal.load.reader.token.{ScalarStyle => InternalStyle}
@@ -55,18 +54,19 @@ object SerializerImpl extends Serializer {
     val name = anchors.anchorOf(node)
     if ((name ne null) && anchors.alreadyWritten(node)) builder.addOne(new Alias(Anchor(name)))
     else {
-      val anchor = if (name eq null) None else Some(Anchor(name))
-      // a tag that was written in the source and is not one of the core schema is kept
+      val anchor       = if (name eq null) None else Some(Anchor(name))
       val presentation = node.presentation
-      def collectionMetadata(tag: Tag): NodeEventMetadata =
+      // a tag that says more than the kind of the collection does, or that was written
+      def hasTag(tag: Tag, byKind: Tag): Boolean = tag != byKind || presentation.explicitTag
+      def collectionMetadata(tag: Tag, byKind: Tag): NodeEventMetadata =
         new NodeEventMetadata(
           anchor = anchor,
-          tag = if (tag.isInstanceOf[CustomTag]) Some(tag) else None,
+          tag = if (hasTag(tag, byKind)) Some(tag) else None,
           presentation = presentation
         )
       // a collection written the way the source had it, or with an anchor or a tag
-      def hasProps(tag: Tag): Boolean =
-        anchor.isDefined || tag.isInstanceOf[CustomTag] || !presentation.isEmpty
+      def hasProps(tag: Tag, byKind: Tag): Boolean =
+        anchor.isDefined || tag != byKind || !presentation.isEmpty
       builder.addOne(node match {
         case scalar: Node.ScalarNode =>
           presentation.scalarStyle match {
@@ -98,8 +98,8 @@ object SerializerImpl extends Serializer {
           }
         case mapping: Node.MappingNode =>
           builder.addOne(
-            if (!hasProps(mapping.tag)) MappingStart
-            else new MappingStart(collectionMetadata(mapping.tag), presentation.flow)
+            if (!hasProps(mapping.tag, Tag.map)) MappingStart
+            else new MappingStart(collectionMetadata(mapping.tag, Tag.map), presentation.flow)
           )
           val it = mapping.mappings.iterator
           while (it.hasNext) {
@@ -110,8 +110,8 @@ object SerializerImpl extends Serializer {
           MappingEnd
         case sequence: Node.SequenceNode =>
           builder.addOne(
-            if (!hasProps(sequence.tag)) SequenceStart
-            else new SequenceStart(collectionMetadata(sequence.tag), presentation.flow)
+            if (!hasProps(sequence.tag, Tag.seq)) SequenceStart
+            else new SequenceStart(collectionMetadata(sequence.tag, Tag.seq), presentation.flow)
           )
           val it = sequence.nodes.iterator
           while (it.hasNext) convertNode(it.next(), builder, anchors)

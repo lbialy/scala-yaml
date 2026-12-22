@@ -293,17 +293,36 @@ object ComposerImpl extends Composer {
     // the block comments of a flow collection, taken when it starts
     var blockComments: List[Comment] = Nil
   }
-  private final class SeqFrame(anchor: Option[Anchor], presentation: Presentation, column: Int)
-      extends Frame(anchor, presentation, column) {
+  private final class SeqFrame(
+      anchor: Option[Anchor],
+      val tag: Tag,
+      presentation: Presentation,
+      column: Int
+  ) extends Frame(anchor, presentation, column) {
     val children: mutable.ListBuffer[Node] = new mutable.ListBuffer[Node]
     var firstChildPos: Option[Range]       = None
   }
-  private final class MapFrame(anchor: Option[Anchor], presentation: Presentation, column: Int)
-      extends Frame(anchor, presentation, column) {
+  private final class MapFrame(
+      anchor: Option[Anchor],
+      val tag: Tag,
+      presentation: Presentation,
+      column: Int
+  ) extends Frame(anchor, presentation, column) {
     val mappings: OrderedNodeMap.Builder = new OrderedNodeMap.Builder
     var key: Node                        = null // waiting for its value
     var firstChildPos: Option[Range]     = None
   }
+
+  // The tag of a node written with one; the non-specific tag `!` says that the kind of the node
+  // decides (YAML 1.2.2, 6.9.1), whatever a scalar looks like.
+  private def writtenTag(tag: Tag, byKind: Tag): Tag =
+    if (tag.value == "!") byKind else tag
+
+  private def collectionTag(metadata: NodeEventMetadata, byKind: Tag): Tag =
+    metadata.tag match {
+      case Some(t) => writtenTag(t, byKind)
+      case _       => byKind
+    }
 
   private def scalarPresentation(s: EventKind.Scalar): Presentation = {
     val style  = s.style
@@ -375,7 +394,7 @@ object ComposerImpl extends Composer {
           head.kind match {
             case s: EventKind.Scalar =>
               val tag = s.metadata.tag match {
-                case Some(t) => t
+                case Some(t) => writtenTag(t, Tag.str)
                 case _       => Tag.resolveTag(s.value, new Some(s.style))
               }
               var sp = rootMarks(scalarPresentation(s), top)
@@ -394,6 +413,7 @@ object ComposerImpl extends Composer {
               if (ss.flow) {
                 val frame = new SeqFrame(
                   ss.metadata.anchor,
+                  collectionTag(ss.metadata, Tag.seq),
                   decorate(Presentation.flowCollectionPresentation, ss.metadata),
                   -1
                 )
@@ -401,7 +421,14 @@ object ComposerImpl extends Composer {
                 stack.push(frame)
               } else {
                 val (p, column) = blockPresentation(ss.metadata, head.pos, top)
-                stack.push(new SeqFrame(ss.metadata.anchor, p, column))
+                stack.push(
+                  new SeqFrame(
+                    ss.metadata.anchor,
+                    collectionTag(ss.metadata, Tag.seq),
+                    p,
+                    column
+                  )
+                )
               }
             case ms: EventKind.MappingStart =>
               if (stack.size >= ctx.maxDepth)
@@ -409,6 +436,7 @@ object ComposerImpl extends Composer {
               if (ms.flow) {
                 val frame = new MapFrame(
                   ms.metadata.anchor,
+                  collectionTag(ms.metadata, Tag.map),
                   decorate(Presentation.flowCollectionPresentation, ms.metadata),
                   -1
                 )
@@ -416,7 +444,14 @@ object ComposerImpl extends Composer {
                 stack.push(frame)
               } else {
                 val (p, column) = blockPresentation(ms.metadata, head.pos, top)
-                stack.push(new MapFrame(ms.metadata.anchor, p, column))
+                stack.push(
+                  new MapFrame(
+                    ms.metadata.anchor,
+                    collectionTag(ms.metadata, Tag.map),
+                    p,
+                    column
+                  )
+                )
               }
             case a: EventKind.Alias =>
               // an alias is the one shared node: it cannot carry the comments of this place, so
@@ -448,7 +483,7 @@ object ComposerImpl extends Composer {
                 else f.presentation
               node = new Node.SequenceNode(
                 f.children.result(),
-                Tag.seq,
+                f.tag,
                 f.firstChildPos,
                 rootMarks(p, stack.peek())
               )
@@ -467,7 +502,7 @@ object ComposerImpl extends Composer {
                 else f.presentation
               node = new Node.MappingNode(
                 f.mappings.result(),
-                Tag.map,
+                f.tag,
                 f.firstChildPos,
                 rootMarks(p, stack.peek())
               )
