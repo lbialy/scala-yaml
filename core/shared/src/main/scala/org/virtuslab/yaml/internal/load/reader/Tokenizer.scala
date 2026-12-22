@@ -804,6 +804,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
         passedBreak = true
       }
       in.skipCharacter()
+      skipSpaces()
     }
     // the lines of a flow collection are indented more than the block node that holds it
     if (passedBreak && ctx.isInFlowCollection && !in.isEnd && in.column <= ctx.indent) {
@@ -1104,6 +1105,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
     var emptyLines = 0
     var continue   = true
     while (continue) {
+      skipSpaces()
       if (in.peek() == '\t') checkTabIndent(allowComment = commentEnds)
       if (in.isWhite) in.skipCharacter()
       else if (in.isNewline) {
@@ -1127,6 +1129,15 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
         i += 1
       }
     }
+  }
+
+  /** Skips a run of spaces (never a line break) at the cursor. */
+  private def skipSpaces(): Unit = {
+    val from = in.offset
+    var i    = from
+    val len  = str.length
+    while (i < len && str.charAt(i) == ' ') i += 1
+    if (i > from) in.skipInLine(i - from)
   }
 
   private def skipComment(): Unit =
