@@ -169,12 +169,12 @@ object PresenterImpl extends Presenter {
           case m: MappingStart =>
             hoistBlockComments(events)
             insertSequencePadding()
-            pushAndIncreaseIndent(m, properties(m.metadata), stepOf(m.metadata))
+            pushAndIncreaseIndent(m, properties(m.metadata), stepOf(m))
             serializeMapping(tail)
           case s: SequenceStart =>
             hoistBlockComments(events)
             insertSequencePadding()
-            pushAndIncreaseIndent(s, properties(s.metadata), stepOf(s.metadata))
+            pushAndIncreaseIndent(s, properties(s.metadata), stepOf(s))
             serializeSequence(tail)
           case _ => serializeNode(tail)
         }
@@ -202,9 +202,15 @@ object PresenterImpl extends Presenter {
       ((leaf eq null) || (leaf eq hoisted) || comments(metadataOf(leaf)).block.isEmpty)
     }
 
-    // how far the entries of a block collection are from its parent's: as written, or 2
-    def stepOf(metadata: NodeEventMetadata): Int =
-      metadata.presentation.indentation match {
+    // How far the entries of a block collection are from its parent's: as written, or 2. Only a
+    // sequence that is the key or the value of a mapping can be at the parent's column; the root
+    // of a parsed document has the step 0 too, and may have been put inside another node since.
+    def stepOf(collection: EventKind): Int =
+      metadataOf(collection).presentation.indentation match {
+        case Some(0) =>
+          val atKey = collection.isInstanceOf[SequenceStart] &&
+            stack.headOption.exists(_.isInstanceOf[MappingStart])
+          if (atKey) 0 else 2
         case Some(n) => n
         case None    => 2
       }
@@ -216,7 +222,7 @@ object PresenterImpl extends Presenter {
         val leaf = firstLeaf(events)
         if (leaf ne null) {
           val block = comments(metadataOf(leaf)).block
-          if (block.nonEmpty) {
+          if (block.nonEmpty && (leaf ne hoisted)) {
             writeLines(block, indent)
             hoisted = leaf
           }
@@ -254,7 +260,7 @@ object PresenterImpl extends Presenter {
           case s: Scalar =>
             startKey(comments(s.metadata).block, head)
             val from = sb.length()
-            serializeScalar(s, key = true)
+            if (!isBareEmpty(s)) serializeScalar(s, key = true)
             endKey(from, comments(s.metadata).inline)
             serializeMapping(serializeNode(tail))
           case a: Alias =>
@@ -323,9 +329,15 @@ object PresenterImpl extends Presenter {
     // the end of a block collection: its end comments, then back to the parent's indentation
     def closeCollection(): Unit = {
       val start = stack.pop()
+      val step  = steps.pop()
       val end   = comments(metadataOf(start)).end
-      if (end.nonEmpty) writeLines(end, indent)
-      indent -= steps.pop()
+      if (end.nonEmpty) {
+        // a sequence at the column of its key owns only comments indented more than its dashes
+        val atKey = step == 0 && start.isInstanceOf[SequenceStart] &&
+          stack.headOption.exists(_.isInstanceOf[MappingStart])
+        writeLines(end, if (atKey) indent + 2 else indent)
+      }
+      indent -= step
       afterSequence = false
     }
 
@@ -403,7 +415,7 @@ object PresenterImpl extends Presenter {
           first = false
           es(j) match {
             case s: Scalar =>
-              serializeScalar(s, key = true, flow = true)
+              if (!isBareEmpty(s)) serializeScalar(s, key = true, flow = true)
               j += 1
             case _: Alias =>
               j = flowNode(es, j)
@@ -450,7 +462,10 @@ object PresenterImpl extends Presenter {
           endLine()
           afterSequence = false
         } else if (!afterSequence) endLine()
-        else gap = Math.max(1, step - 1)
+        else if (step < 2) { // no room for the entries on the line of the dash
+          endLine()
+          afterSequence = false
+        } else gap = step - 1
       }
       stack.prepend(event)
     }
@@ -531,7 +546,7 @@ object PresenterImpl extends Presenter {
       writeLines(c.end, indent)
     }
 
-    // a value written as nothing: `key:` with no value, `-` with no element
+    // a node written as nothing: `key:` with no value, `-` with no element, `: value` with no key
     def isBareEmpty(s: Scalar): Boolean =
       s.value.isEmpty && !s.metadata.presentation.isEmpty && (s.style eq ScalarStyle.Plain) &&
         s.metadata.anchor.isEmpty && !s.metadata.presentation.explicitTag &&
@@ -600,6 +615,11 @@ object PresenterImpl extends Presenter {
       var c     = s.charAt(0)
       val cLast = s.charAt(len - 1)
       if (cLast == ':' || Character.isWhitespace(cLast)) return true
+      // a document marker, when it is written at the start of a line
+      if (
+        (s.startsWith("---") || s.startsWith("...")) &&
+        (len == 3 || Character.isWhitespace(s.charAt(3)))
+      ) return true
       (c: @switch) match {
         case 'n' | 'N' | '~' =>
           if (Tag.nullPattern.pattern.matcher(s).matches) return true

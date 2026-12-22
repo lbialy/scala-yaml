@@ -151,7 +151,6 @@ class ExplicitKeySuite extends BaseYamlSuite {
     // the `:` has the column of the `?`
     rejected("? a\n : b\n")
     rejected(" ? a\n: b\n")
-    rejected("? a\n: b\n: c\n")
     rejected("? - a\n- b\n: c\n")
   }
 
@@ -193,6 +192,8 @@ class ExplicitKeySuite extends BaseYamlSuite {
     same("x: 1\n\n# before\n? - a\n: b\n# end\n")
     same("? - a\n:\n  # of b\n  - b\n")
     same("- a\n# before\n- ? - a\n  : b\n")
+    same("# c\n?\n- b:\n:\n")
+    same("a:\n- b\n  # end of the sequence\n# about c\nc: 1\n")
     // a comment between the key and the value goes to the value
     val node = parse("? key\n# comment\n: value\n", comments = true)
     assertEquals(node, map(s("key") -> s("value")))

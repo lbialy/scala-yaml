@@ -2,6 +2,8 @@
 
 The reference document for correctness work on the loading side (reader, tokenizer, parser, composer), the `Node` model, comments and round-trip (iso) tests. Task tracking is in [TODO.md](TODO.md); this document holds the reasoning and the plan.
 
+**Now (batch 2, 2026-12-22): all 402 of 402 cases of yaml-test-suite data-2022-01-17 pass.** The rest of this section and the bug tables describe the starting point.
+
 State as of 2026-12-20, `main` at the perf-fork merge. yaml-test-suite data-2022-01-17: **247 of 402 cases pass**, 65 produce the wrong events, 54 reject valid input, 36 accept invalid input, none crash.
 
 Every bug listed under [Confirmed bugs](#confirmed-bugs) was reproduced on `main` with `parseYaml`; the input, the result and the result the YAML 1.2.2 spec requires are given. Items marked *(from the code)* were found by reading and not reproduced.
@@ -341,10 +343,17 @@ Rules settled for the node model and the printer (#19, #20 done):
 
 Rules settled while implementing explicit block keys (#22, group D1 done):
 
-- The scanner turns a `?` followed by a blank into a `MappingKey` token, and a `:` with no simple key before it into a bare `MappingValue`; both open a block mapping when they are deeper than the current indentation, and both need a place where a key may start. Whether the `:` has a key to go with is the parser's decision.
+- The scanner turns a `?` followed by a blank into a `MappingKey` token, and a `:` with no simple key before it into a bare `MappingValue`; both open a block mapping when they are deeper than the current indentation, and both need a place where a key may start. A `:` without a key before it starts an entry with an empty key (#24).
 - A compact collection after `?` or an explicit `:` (`? - a`, `: b: c`) is indented by the white space before it, so a tab there means that none can start on that line (`?\tkey:` is an error, `?\tkey` is not).
 - A key is parsed like a value: any node, also a block sequence at the column of the `?`. An explicit key without a `:` has an empty value.
 - Printing: a parsed collection key starts on the line of the `?` when it was indented by two columns or more (`? - a`), and so does its value after the `:`; nodes built in code keep the 0.3.x layout (`?`, then the collection on the next lines). A scalar key is written as an implicit key, except when it is longer than 1000 characters. The comments before an entry are written before its `?`.
+
+Rules settled for empty keys (#24, group D3 done; all 402 suite cases pass):
+
+- A `:` where an entry can start, with no key before it, has the empty node as its key, which resolves to `ScalarNode("", !!null)` (or keeps its anchor and tag: `!!str : a`). `? a⏎: b⏎: c` is two entries.
+- Two empty keys in one mapping are duplicates. `null: ` and `~: ` are other keys, because equality is by tag and value.
+- With comments on, an empty key takes the comments before its entry, unlike an empty value, which passes them on. The printer writes a parsed empty key as nothing (`: v`, `{: v}`), one built in code as `!!null "": v`.
+- `KeyFuzzSuite` generates random documents from pieces of keys, tags, anchors and comments and checks the round trip (`-Dyaml-fuzz.count=N` for a longer run).
 
 Rules settled for keys and flow collections (#23, group D2 done):
 

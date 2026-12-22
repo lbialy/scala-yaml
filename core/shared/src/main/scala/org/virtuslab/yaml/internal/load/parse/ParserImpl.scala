@@ -66,7 +66,7 @@ private object Production {
  * 
  * ParseMappingStart             ::= mapping_start ParseMappingEntry ParseMappingEnd
  * ParseMappingEnd               ::= mapping_end
- * ParseMappingEntry             ::= mapping_key ParseNode(true) ParseMappingValue ParseMappingEntryOpt
+ * ParseMappingEntry             ::= (epsilon | mapping_key ParseNode(true)) ParseMappingValue ParseMappingEntryOpt
  * ParseMappingValue             ::= epsilon | mapping_value ParseNode(true)
  * ParseMappingEntryOpt          ::= epsilon | ParseMappingEntry
  * 
@@ -291,6 +291,10 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
         .prepend(ParseMappingValue)
         .prepend(ParseMappingEntryNode)
       getNextEventImpl()
+    } else if (token.kind eq TokenKind.MappingValue) {
+      // an empty key: `: a`
+      productions.prepend(ParseMappingEntryOpt).prepend(ParseMappingValue)
+      Event(new EventKind.Scalar(""), token.range)
     } else throw ParseError.from(TokenKind.MappingKey, token)
 
   private def parseMappingValue(token: Token) =
@@ -313,8 +317,9 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
     Event(EventKind.SequenceEnd, token.range)
 
   private def parseMappingEntryOpt(token: Token) = {
-    if (token.kind eq TokenKind.MappingKey) productions.prepend(ParseMappingEntry)
-    getNextEventImpl()
+    if ((token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.MappingValue)) {
+      parseMappingEntry(token)
+    } else getNextEventImpl()
   }
 
   private def parseSequenceEnd(token: Token) =

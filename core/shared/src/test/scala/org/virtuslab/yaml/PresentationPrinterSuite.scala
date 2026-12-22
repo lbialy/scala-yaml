@@ -32,6 +32,30 @@ class PresentationPrinterSuite extends munit.FunSuite {
     same("a:\n- x\n- y\nb:\n- z\n")
   }
 
+  test("a step of one column has no room on the line of a dash") {
+    same("-\n a: 1\n b: 2\n-\n - x\n - y\n")
+    same("a:\n b:\n  - 1\n")
+  }
+
+  test("a parsed document inside a node built in code is indented") {
+    val mapping  = parse("a: 1\nb: 2\n")
+    val sequence = parse("- 1\n- 2\n")
+    val inMap = Node.MappingNode(Node.ScalarNode("x") -> mapping, Node.ScalarNode("y") -> sequence)
+    assertEquals(inMap.asYaml, "x:\n  a: 1\n  b: 2\ny:\n- 1\n- 2\n")
+    assertEquals(parse(inMap.asYaml), inMap: Node)
+    val inSeq = Node.SequenceNode(mapping, sequence)
+    assertEquals(inSeq.asYaml, "- a: 1\n  b: 2\n- - 1\n  - 2\n")
+    assertEquals(parse(inSeq.asYaml), inSeq: Node)
+  }
+
+  test("a scalar that looks like a document marker is quoted") {
+    same("a: 1\n")
+    assertEquals(parse(" --- x\n").asYaml, "\"--- x\"\n")
+    assertEquals(Node.ScalarNode("---").asYaml, "\"---\"\n")
+    assertEquals(Node.ScalarNode("...").asYaml, "\"...\"\n")
+    assertEquals(Node.ScalarNode("---x").asYaml, "---x\n")
+  }
+
   test("explicit document markers are kept") {
     same("---\na: 1\n...\n")
     same("---\na: 1\n")

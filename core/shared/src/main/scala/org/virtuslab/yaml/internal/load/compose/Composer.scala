@@ -398,9 +398,14 @@ object ComposerImpl extends Composer {
                 case _       => Tag.resolveTag(s.value, new Some(s.style))
               }
               var sp = rootMarks(scalarPresentation(s), top)
-              // an empty node has no place of its own: the comments go on to the next node
-              if (ctx.comments && !(s.value.isEmpty && (s.style eq InternalStyle.Plain))) {
-                sp = withComments(sp, Comments(takeBlock(ctx), takeInline(ctx), Nil))
+              // an empty node has no place of its own: the comments go on to the next node, except
+              // that an empty key starts the line of its entry and takes the ones before it
+              if (ctx.comments) {
+                if (!(s.value.isEmpty && (s.style eq InternalStyle.Plain))) {
+                  sp = withComments(sp, Comments(takeBlock(ctx), takeInline(ctx), Nil))
+                } else if (top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null)) {
+                  sp = withComments(sp, Comments(takeBlock(ctx), None, Nil))
+                }
               }
               node = new Node.ScalarNode(s.value, tag, head.pos, sp)
               s.metadata.anchor match {
