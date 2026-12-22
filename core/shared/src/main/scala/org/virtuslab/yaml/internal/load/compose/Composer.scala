@@ -54,6 +54,9 @@ object ComposerImpl extends Composer {
   ) {
     // own-line comments and blank lines seen and not yet given to a node (comments on only)
     var pending: java.util.ArrayList[Held] = null
+    // the document being composed: whether `---` was written, and its aliases to collections
+    var explicitStart: Boolean    = false
+    var aliasesToCollections: Int = 0
 
     def getAliases: java.util.HashMap[Anchor, Node] = {
       if (aliases eq null) aliases = new java.util.HashMap[Anchor, Node]
@@ -488,187 +491,264 @@ object ComposerImpl extends Composer {
       decorate(Presentation.blockCollection(column - parentColumn), metadata)
     }
 
+  private final class FrameStack {
+    private var frames = new Array[Frame](16)
+    private var n      = 0
+    def size: Int      = n
+    def peek(): Frame  = if (n == 0) null else frames(n - 1)
+    def push(f: Frame): Unit = {
+      if (n == frames.length) frames = java.util.Arrays.copyOf(frames, n * 2)
+      frames(n) = f
+      n += 1
+    }
+    def pop(): Frame = {
+      n -= 1
+      val f = frames(n)
+      frames(n) = null
+      f
+    }
+  }
+
   /**
    * Composes one node. The open collections are on an explicit stack, not on the call stack, so
    * the depth of the document does not matter to the JVM; the nesting limit still applies.
+   *
+   * The loop only dispatches: each kind of event is handled in a method of its own, so that the
+   * loop the JIT compiles stays small and the rare events (comments, aliases, flow collections,
+   * merge keys, errors) do not weigh on the common ones.
    */
   private def composeNode(ctx: Context): Node = {
-    val stack                = new java.util.ArrayDeque[Frame]
-    var done                 = null: Node
-    var explicitStart        = false
-    var aliasesToCollections = 0 // per document: composeNode reads one
-    // the root node says whether `---` and `...` were written
-    def rootMarks(p: Presentation, parent: Frame): Presentation =
-      if (parent ne null) p
-      else {
-        var rest = ctx.events
-        while (ctx.comments && rest.nonEmpty && isCommentEvent(rest.head.kind)) rest = rest.tail
-        val explicitEnd = rest match {
-          case e :: _ =>
-            e.kind match {
-              case d: EventKind.DocumentEnd => d.explicit
-              case _                        => false
-            }
-          case _ => false
-        }
-        if (explicitStart || explicitEnd) p.withDocumentMarkers(explicitStart, explicitEnd) else p
-      }
-
+    val stack = new FrameStack
+    ctx.explicitStart = false
+    ctx.aliasesToCollections = 0 // per document: composeNode reads one
+    var done = null: Node
     while (done eq null) {
-      ctx.events match {
-        case head :: tail =>
-          ctx.events = tail
-          val top  = stack.peek() // null when no collection is open
-          var node = null: Node
-          head.kind match {
-            case s: EventKind.Scalar =>
-              val tag = s.metadata.tag match {
-                case Some(t) => writtenTag(t, Tag.str)
-                case _ =>
-                  Tag.resolveScalar(
-                    s.value,
-                    (s.style eq InternalStyle.DoubleQuoted) || (s.style eq InternalStyle.SingleQuoted)
-                  )
-              }
-              var sp = rootMarks(scalarPresentation(s), top)
-              // an empty node has no place of its own: the comments go on to the next node, except
-              // that an empty key starts the line of its entry and takes the ones before it, and
-              // an empty document has no other node
-              if (ctx.comments) {
-                if (!(s.value.isEmpty && (s.style eq InternalStyle.Plain))) {
-                  sp = withComments(sp, Comments(takeBlock(ctx), takeInline(ctx), Nil))
-                } else if (
-                  (top eq null) ||
-                  top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null)
-                ) {
-                  sp = withComments(sp, Comments(takeBlock(ctx), None, Nil))
-                }
-              }
-              node = new Node.ScalarNode(s.value, tag, head.pos, sp)
-              s.metadata.anchor match {
-                case Some(a) => ctx.getAliases.put(a, node)
-                case _       =>
-              }
-            case ss: EventKind.SequenceStart =>
-              if (stack.size >= ctx.maxDepth)
-                throw new ComposerError(NestingLimit.message(ctx.maxDepth))
-              if (ss.flow) {
-                val frame = new SeqFrame(
-                  ss.metadata.anchor,
-                  collectionTag(ss.metadata, Tag.seq),
-                  decorate(Presentation.flowCollectionPresentation, ss.metadata),
-                  -1
-                )
-                if (ctx.comments) frame.blockComments = takeBlock(ctx)
-                stack.push(frame)
-              } else {
-                val column = blockColumn(head.pos)
-                val p      = blockPresentation(ss.metadata, column, top)
-                stack.push(
-                  new SeqFrame(ss.metadata.anchor, collectionTag(ss.metadata, Tag.seq), p, column)
-                )
-              }
-            case ms: EventKind.MappingStart =>
-              if (stack.size >= ctx.maxDepth)
-                throw new ComposerError(NestingLimit.message(ctx.maxDepth))
-              if (ms.flow) {
-                val frame = new MapFrame(
-                  ms.metadata.anchor,
-                  collectionTag(ms.metadata, Tag.map),
-                  decorate(Presentation.flowCollectionPresentation, ms.metadata),
-                  -1
-                )
-                if (ctx.comments) frame.blockComments = takeBlock(ctx)
-                stack.push(frame)
-              } else {
-                val column = blockColumn(head.pos)
-                val p      = blockPresentation(ms.metadata, column, top)
-                stack.push(
-                  new MapFrame(ms.metadata.anchor, collectionTag(ms.metadata, Tag.map), p, column)
-                )
-              }
-            case a: EventKind.Alias =>
-              // an alias is the one shared node: it cannot carry the comments of this place, so
-              // they stay pending and go on to the next node
-              node = ctx.getAliases.get(a.id)
-              if (node eq null) throw new ComposerError(s"There is no anchor for ${a.id} alias")
-              // an alias to a collection can stand for a lot of nodes: bound how many there are
-              if (!node.isInstanceOf[Node.ScalarNode]) {
-                aliasesToCollections += 1
-                if (aliasesToCollections > ctx.maxAliases) {
-                  throw new ComposerError(
-                    s"The document has more than ${ctx.maxAliases} aliases to collections " +
-                      "(alias limit, see ParseSettings.withMaxAliasesForCollections)"
-                  )
-                }
-              }
-            case _: EventKind.StreamStart.type =>
-            case ds: EventKind.DocumentStart =>
-              explicitStart = ds.explicit
-              if (ds.explicit) markOutside(ctx)
-            case c: EventKind.Comment => hold(ctx, c)
-            case EventKind.BlankLine  => hold(ctx, EventKind.BlankLine)
-            case _: EventKind.SequenceEnd.type if top.isInstanceOf[SeqFrame] =>
-              val f = stack.pop().asInstanceOf[SeqFrame]
-              val p =
-                if (ctx.comments)
-                  withComments(f.presentation, collectionComments(ctx, f, stack.peek()))
-                else f.presentation
-              node = new Node.SequenceNode(
-                f.children.result(),
-                f.tag,
-                f.firstChildPos,
-                rootMarks(p, stack.peek())
-              )
-              if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
-            case _: EventKind.MappingEnd.type
-                if top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null) =>
-              val f = stack.pop().asInstanceOf[MapFrame]
-              // keys must be unique: fail, or keep the last value of a repeated key
-              if (ctx.duplicateKeys eq DuplicateKeys.Error) {
-                val duplicate = f.mappings.firstDuplicate()
-                if (duplicate ne null) throw new ComposerError(duplicateKeyMessage(duplicate))
-              } else f.mappings.keepLast()
-              val p =
-                if (ctx.comments)
-                  withComments(f.presentation, collectionComments(ctx, f, stack.peek()))
-                else f.presentation
-              val own = f.mappings.result()
-              node = new Node.MappingNode(
-                if (f.mergeValue eq null) own else merged(own, f.mergeValue),
-                f.tag,
-                f.firstChildPos,
-                rootMarks(p, stack.peek())
-              )
-              if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
-            case event => throw new ComposerError(s"Expected YAML node, but found: $event")
-          }
-          if (node ne null) {
-            val parent = stack.peek()
-            parent match {
-              case null => done = node
-              case f: SeqFrame =>
-                if (f.firstChildPos eq None) f.firstChildPos = node.pos
-                f.children.addOne(node)
-              case f: MapFrame =>
-                if (f.key eq null) f.key = node
-                else {
-                  if (ctx.mergeKeys && isMergeKey(f.key))
-                    holdMerge(ctx, f, node, head.kind.isInstanceOf[EventKind.Alias])
-                  else f.mappings.addOne(f.key, node)
-                  f.firstChildPos = f.key.pos
-                  f.key = null
-                }
-            }
-          }
-        case _ =>
-          stack.peek() match {
-            case _: SeqFrame => throw new ComposerError("Not found SequenceEnd event for sequence")
-            case _: MapFrame => throw new ComposerError("Not found MappingEnd event for mapping")
-            case null        => throw new ComposerError("No events available")
-          }
+      val events = ctx.events
+      if (events.isEmpty) missingEnd(stack)
+      val head = events.head
+      ctx.events = events.tail
+      val top  = stack.peek() // null when no collection is open
+      val kind = head.kind
+      val node = kind match {
+        case s: EventKind.Scalar => composeScalar(ctx, s, head.pos, top)
+        case _: EventKind.MappingEnd.type
+            if top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null) =>
+          endMapping(ctx, stack)
+        case ms: EventKind.MappingStart =>
+          startMapping(ctx, stack, ms, head.pos, top)
+          null
+        case _: EventKind.SequenceEnd.type if top.isInstanceOf[SeqFrame] =>
+          endSequence(ctx, stack)
+        case ss: EventKind.SequenceStart =>
+          startSequence(ctx, stack, ss, head.pos, top)
+          null
+        case other => otherEvent(ctx, other)
+      }
+      if (node ne null) {
+        val parent = stack.peek()
+        if (parent eq null) done = node
+        else addChild(ctx, parent, node, kind)
       }
     }
     done
   }
+
+  private def addChild(ctx: Context, parent: Frame, node: Node, kind: EventKind): Unit =
+    parent match {
+      case f: MapFrame =>
+        if (f.key eq null) f.key = node
+        else {
+          if (ctx.mergeKeys && isMergeKey(f.key))
+            holdMerge(ctx, f, node, kind.isInstanceOf[EventKind.Alias])
+          else f.mappings.addOne(f.key, node)
+          f.firstChildPos = f.key.pos
+          f.key = null
+        }
+      case f: SeqFrame =>
+        if (f.firstChildPos eq None) f.firstChildPos = node.pos
+        f.children.addOne(node)
+    }
+
+  private def missingEnd(stack: FrameStack): Nothing =
+    stack.peek() match {
+      case _: SeqFrame => throw new ComposerError("Not found SequenceEnd event for sequence")
+      case _: MapFrame => throw new ComposerError("Not found MappingEnd event for mapping")
+      case _           => throw new ComposerError("No events available")
+    }
+
+  // the root node says whether `---` and `...` were written
+  private def rootMarks(ctx: Context, p: Presentation, parent: Frame): Presentation =
+    if (parent ne null) p
+    else {
+      var rest = ctx.events
+      while (ctx.comments && rest.nonEmpty && isCommentEvent(rest.head.kind)) rest = rest.tail
+      val explicitEnd = rest match {
+        case e :: _ =>
+          e.kind match {
+            case d: EventKind.DocumentEnd => d.explicit
+            case _                        => false
+          }
+        case _ => false
+      }
+      if (ctx.explicitStart || explicitEnd)
+        p.withDocumentMarkers(ctx.explicitStart, explicitEnd)
+      else p
+    }
+
+  private def composeScalar(
+      ctx: Context,
+      s: EventKind.Scalar,
+      pos: Option[Range],
+      top: Frame
+  ): Node = {
+    val tag = s.metadata.tag match {
+      case Some(t) => writtenTag(t, Tag.str)
+      case _ =>
+        Tag.resolveScalar(
+          s.value,
+          (s.style eq InternalStyle.DoubleQuoted) || (s.style eq InternalStyle.SingleQuoted)
+        )
+    }
+    var sp = rootMarks(ctx, scalarPresentation(s), top)
+    // an empty node has no place of its own: the comments go on to the next node, except
+    // that an empty key starts the line of its entry and takes the ones before it, and
+    // an empty document has no other node
+    if (ctx.comments) {
+      if (!(s.value.isEmpty && (s.style eq InternalStyle.Plain))) {
+        sp = withComments(sp, Comments(takeBlock(ctx), takeInline(ctx), Nil))
+      } else if (
+        (top eq null) ||
+        top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null)
+      ) {
+        sp = withComments(sp, Comments(takeBlock(ctx), None, Nil))
+      }
+    }
+    val node = new Node.ScalarNode(s.value, tag, pos, sp)
+    s.metadata.anchor match {
+      case Some(a) => ctx.getAliases.put(a, node)
+      case _       =>
+    }
+    node
+  }
+
+  private def startSequence(
+      ctx: Context,
+      stack: FrameStack,
+      ss: EventKind.SequenceStart,
+      pos: Option[Range],
+      top: Frame
+  ): Unit = {
+    if (stack.size >= ctx.maxDepth) throw new ComposerError(NestingLimit.message(ctx.maxDepth))
+    val tag = collectionTag(ss.metadata, Tag.seq)
+    if (ss.flow) {
+      val frame = new SeqFrame(
+        ss.metadata.anchor,
+        tag,
+        decorate(Presentation.flowCollectionPresentation, ss.metadata),
+        -1
+      )
+      if (ctx.comments) frame.blockComments = takeBlock(ctx)
+      stack.push(frame)
+    } else {
+      val column = blockColumn(pos)
+      stack.push(
+        new SeqFrame(ss.metadata.anchor, tag, blockPresentation(ss.metadata, column, top), column)
+      )
+    }
+  }
+
+  private def startMapping(
+      ctx: Context,
+      stack: FrameStack,
+      ms: EventKind.MappingStart,
+      pos: Option[Range],
+      top: Frame
+  ): Unit = {
+    if (stack.size >= ctx.maxDepth) throw new ComposerError(NestingLimit.message(ctx.maxDepth))
+    val tag = collectionTag(ms.metadata, Tag.map)
+    if (ms.flow) {
+      val frame = new MapFrame(
+        ms.metadata.anchor,
+        tag,
+        decorate(Presentation.flowCollectionPresentation, ms.metadata),
+        -1
+      )
+      if (ctx.comments) frame.blockComments = takeBlock(ctx)
+      stack.push(frame)
+    } else {
+      val column = blockColumn(pos)
+      stack.push(
+        new MapFrame(ms.metadata.anchor, tag, blockPresentation(ms.metadata, column, top), column)
+      )
+    }
+  }
+
+  private def endSequence(ctx: Context, stack: FrameStack): Node = {
+    val f = stack.pop().asInstanceOf[SeqFrame]
+    val p =
+      if (ctx.comments) withComments(f.presentation, collectionComments(ctx, f, stack.peek()))
+      else f.presentation
+    val node = new Node.SequenceNode(
+      f.children.result(),
+      f.tag,
+      f.firstChildPos,
+      rootMarks(ctx, p, stack.peek())
+    )
+    if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
+    node
+  }
+
+  private def endMapping(ctx: Context, stack: FrameStack): Node = {
+    val f = stack.pop().asInstanceOf[MapFrame]
+    // keys must be unique: fail, or keep the last value of a repeated key
+    if (ctx.duplicateKeys eq DuplicateKeys.Error) {
+      val duplicate = f.mappings.firstDuplicate()
+      if (duplicate ne null) throw new ComposerError(duplicateKeyMessage(duplicate))
+    } else f.mappings.keepLast()
+    val p =
+      if (ctx.comments) withComments(f.presentation, collectionComments(ctx, f, stack.peek()))
+      else f.presentation
+    val own = f.mappings.result()
+    val node = new Node.MappingNode(
+      if (f.mergeValue eq null) own else merged(own, f.mergeValue),
+      f.tag,
+      f.firstChildPos,
+      rootMarks(ctx, p, stack.peek())
+    )
+    if (f.anchor.isDefined) ctx.getAliases.put(f.anchor.get, node)
+    node
+  }
+
+  // Every other event: an alias gives a node, the rest give none (null).
+  private def otherEvent(ctx: Context, kind: EventKind): Node =
+    kind match {
+      case a: EventKind.Alias =>
+        // an alias is the one shared node: it cannot carry the comments of this place, so
+        // they stay pending and go on to the next node
+        val node = ctx.getAliases.get(a.id)
+        if (node eq null) throw new ComposerError(s"There is no anchor for ${a.id} alias")
+        // an alias to a collection can stand for a lot of nodes: bound how many there are
+        if (!node.isInstanceOf[Node.ScalarNode]) {
+          ctx.aliasesToCollections += 1
+          if (ctx.aliasesToCollections > ctx.maxAliases) {
+            throw new ComposerError(
+              s"The document has more than ${ctx.maxAliases} aliases to collections " +
+                "(alias limit, see ParseSettings.withMaxAliasesForCollections)"
+            )
+          }
+        }
+        node
+      case _: EventKind.StreamStart.type => null
+      case ds: EventKind.DocumentStart =>
+        ctx.explicitStart = ds.explicit
+        if (ds.explicit) markOutside(ctx)
+        null
+      case c: EventKind.Comment =>
+        hold(ctx, c)
+        null
+      case EventKind.BlankLine =>
+        hold(ctx, EventKind.BlankLine)
+        null
+      case event => throw new ComposerError(s"Expected YAML node, but found: $event")
+    }
 }
