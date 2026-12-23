@@ -23,6 +23,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E15 keep the scanned tokens as kinds and positions, without an object each (from open/) | REJECTED | +1.75% | +12.17% |
 | E10 share one range between the key and the value token of an entry, measured again | REJECTED | +3.02% | +0.78% |
 | E22 keep the scanned tokens in arrays, and scan each kind of token in a method of its own | ACCEPTED 2207d9e | +4.24% | +6.93% |
+| E16 scan a plain block key together with its ':' (from open/) | ACCEPTED 192130e | +10.30% | +11.75% |
 
 ### Position against the targets
 
@@ -215,3 +216,11 @@ Native: score +6.93%; events core -0.93% (overlap, B/op -31.34%); events dynamic
 Tests: pass (suite totals 2/1103/1060/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559011 valid, 0 differences
 Notes: E15 and E9 combined; both were rejected on their own.
 A close call: JVM events cgmes-dynamics is slower in all three rounds, by 1.48%, and the limit is 1.5%. The events path has not gained on the JVM from allocating 28% less.
+
+## E16 — Scan a plain block key together with its ':' (from open/) — ACCEPTED 192130e
+Hypothesis: with E15, `TokenQueue` is 13% of the events time on the JVM (async-profiler), most of it moving the scalar to make room for `MappingKey`; saving the candidate, the staleness check and `needMoreTokens` run for every key as well.
+Change: `Tokenizer.scala`: `appendPlainScalar` recognises `key:` and calls `appendBlockKey`, which appends `MappingStart` (if a mapping starts), `MappingKey`, the scalar and `MappingValue`. Quoted keys, flow collections and keys with an anchor or tag before them take the general path. New `BlockKeySuite`.
+JVM:    score +10.30%; events core +11.78% (faster, B/op -0.00%); events dynamics +11.88% (faster, B/op -0.00%); events TC57 +10.92% (faster, B/op -0.00%); node core +9.26% (faster, B/op -0.00%); node dynamics +11.57% (faster, B/op -0.00%); node TC57 +6.49% (faster, B/op -0.00%)
+Native: score +11.75%; events core +12.63% (faster, B/op -0.00%); events dynamics +15.71% (faster, B/op -0.00%); events TC57 +15.08% (faster, B/op -0.00%); node core +9.00% (faster, B/op -0.00%); node dynamics +9.32% (faster, B/op -0.00%); node TC57 +8.99% (faster, B/op -0.00%)
+Tests: pass (suite totals 2/1112/1069/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 558912 valid, 0 differences
+Notes: -
