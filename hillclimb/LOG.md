@@ -21,6 +21,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E13 look back from the '#' instead of ahead from every space (from open/) | ACCEPTED f302c55 | +7.11% | +9.77% |
 | E14 compose the events while they are parsed (from open/) | REJECTED | +9.57% | +3.24% |
 | E15 keep the scanned tokens as kinds and positions, without an object each (from open/) | REJECTED | +1.75% | +12.17% |
+| E10 share one range between the key and the value token of an entry, measured again | REJECTED | +3.02% | +0.78% |
 
 ### Position against the targets
 
@@ -194,3 +195,12 @@ Tests: pass (suite totals 2/1103/1060/9; yaml-test-suite 402/402); fuzzing again
 Notes: -
 First run, 3 rounds: JVM +2.00%, Native +12.86% (jvm CorpusBench.fromStringToEvents, name=cgmes-core.yml slower 0.9452421237699671, jvm CorpusBench.fromStringToEvents, name=cgmes-dynamics.yml slower 0.9691298641252046, jvm CorpusBench.fromStringToEvents, name=TC57CIM.yml slower 0.9673954401663563); measured again with 5 rounds, which decides.
 Rejected because: jvm CorpusBench.fromStringToEvents, name=cgmes-core.yml slower 0.9653897354798026, jvm CorpusBench.fromStringToEvents, name=TC57CIM.yml slower 0.9550821989517251.
+
+## E10 — Share one range between the key and the value token of an entry, measured again — REJECTED
+Hypothesis: every mapping entry allocates two equal `Range`s (40 bytes each on the JVM), for `MappingKey` and `MappingValue`. The second measurement of E10, asked for by the maintainer: in round 3a its only failure was Native events cgmes-dynamics at -5.74%, close to the Native noise.
+Change: `Tokenizer.scala`, `scanValueIndicator`; the patch of the first E10, now on top of E13.
+JVM:    score +3.02%; events core +2.85% (faster, B/op -5.89%); events dynamics +2.44% (faster, B/op -6.11%); events TC57 +2.95% (faster, B/op -6.10%); node core -0.88% (overlap, B/op -4.91%); node dynamics +7.94% (overlap, B/op -5.37%); node TC57 +2.99% (overlap, B/op -5.08%)
+Native: score +0.78%; events core +0.10% (overlap, B/op -6.21%); events dynamics -7.49% (slower, B/op -6.38%); events TC57 +5.88% (faster, B/op -6.46%); node core -0.54% (overlap, B/op -4.92%); node dynamics +0.11% (overlap, B/op -5.09%); node TC57 +7.35% (faster, B/op -5.12%)
+Tests: pass (suite totals 2/1103/1060/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 560297 valid, 0 differences
+Notes: measured with 5 rounds from the start.
+Rejected because: native CorpusBench.fromStringToEvents, name=cgmes-dynamics.yml slower 0.9250629443278849.
