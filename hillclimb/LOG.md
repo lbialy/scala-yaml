@@ -22,6 +22,9 @@ Reference: `1778aced` (before batch 1). It builds with this harness on both plat
 | Branch at | JVM score | Native score |
 |---|---|---|
 | start (E1, 5986e81), 2 rounds | +10.65% | +11.39% |
+| E7 (43de161), 2 rounds | +67.73% (+74 / +60 / +53 / +59 / +84 / +79) | +76.50% (+72 / +88 / +57 / +68 / +91 / +87) |
+
+In brackets: events core / dynamics / TC57, node core / dynamics / TC57, in percent.
 
 Per benchmark at the start (throughput; B/op):
 
@@ -105,3 +108,6 @@ JVM:    score +2.79%; events core +4.17% (overlap, B/op -0.00%); events dynamics
 Native: score +3.44%; events core +3.71% (faster, B/op -1.02%); events dynamics +10.09% (faster, B/op -0.76%); events TC57 +1.35% (overlap, B/op -0.83%); node core +1.09% (faster, B/op -0.81%); node dynamics +3.80% (faster, B/op -0.61%); node TC57 +0.86% (overlap, B/op -0.66%)
 Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
 Notes: -
+
+## Checkpoint after E7 (6 accepted)
+`sbt '++2.13.18 core/test' coreJS/test`: pass (1019 and 976 tests). `perf/gate.sh --profile gate`: PASS (295 s). Position against the targets: JVM +67.73%, Native +76.50%.
