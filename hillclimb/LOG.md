@@ -18,6 +18,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E9 split scanTokens into a method per kind of token | REJECTED | +2.55% | -1.03% |
 | E10 share one range between the key and the value token of an entry | REJECTED | +2.15% | +4.07% |
 | E11 allocate nothing for an escape sequence that is valid | REJECTED | -0.40% | +0.56% |
+| E13 look back from the '#' instead of ahead from every space (from open/) | ACCEPTED f302c55 | +7.11% | +9.77% |
 
 ### Position against the targets
 
@@ -162,3 +163,12 @@ Session start (2026-12-23): full benchmarks and full gate of the E8 code: JVM +7
 - In the 198 fork C2 inlined `scanPlainScalar` into `scanTokens` (2,150 bytes of bytecode by itself), reached `DesiredMethodLimit`, and left the calls behind it, such as `appendKeyToken`, `rangeFrom` and `Token.<init>`, as real calls. In the fast fork examined, `scanPlainScalar` was already compiled on its own and stayed a call.
 - The half-speed case did not come up in 40 forks, so that the same mechanism explains it is likely but not shown.
 - Consequence: a JVM round is one fork and has roughly a 1 in 13 chance of being 5-20% slow. A smaller `scanTokens` should remove this. E9 was such a split (JVM +2.55%, rejected for Native -1.03%, which is below the Native noise); a variant is worth another try after E13 to E16, which change the same methods.
+
+## E13 — Look back from the '#' instead of ahead from every space (from open/) — ACCEPTED f302c55
+Hypothesis: `perf annotate` on Native puts 20% of `skipLine` (the hottest function, 15% of node time) on the branch after the space test and its look-ahead: text has a space every five characters or so, at random. A test shared by all ordinary characters, the space included, has nothing to mispredict.
+Change: `Tokenizer.scala`, `skipPlainLine`: one inner loop with a single predicate; `:`, `#`, tabs, flow indicators and characters outside ASCII are handled where it stops, on a local position.
+JVM:    score +7.11%; events core +1.60% (faster, B/op -0.00%); events dynamics +6.83% (faster, B/op -0.08%); events TC57 +7.89% (faster, B/op -0.07%); node core +5.27% (overlap, B/op -0.00%); node dynamics +10.64% (faster, B/op -0.14%); node TC57 +10.74% (faster, B/op -0.09%)
+Native: score +9.77%; events core +12.46% (faster, B/op -0.00%); events dynamics +10.37% (faster, B/op -0.00%); events TC57 +9.10% (faster, B/op -0.00%); node core +10.96% (faster, B/op -0.00%); node dynamics +8.38% (faster, B/op -0.00%); node TC57 +7.40% (faster, B/op -0.00%)
+Tests: pass (suite totals 2/1103/1060/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559478 valid, 0 differences
+Notes: the second form of the rejected E5, which split the ordinary characters over several branches.
+First run, 3 rounds: JVM +3.69%, Native +9.56% (jvm CorpusBench.fromStringToNode, name=TC57CIM.yml slower 0.9549666875301613); measured again with 5 rounds, which decides.
