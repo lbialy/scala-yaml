@@ -1,5 +1,7 @@
 diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/ScalarCache.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/ScalarCache.scala
---- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/ScalarCache.scala
+new file mode 100644
+index 0000000..6f94afc
+--- /dev/null
 +++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/ScalarCache.scala
 @@ -0,0 +1,51 @@
 +package org.virtuslab.yaml.internal.load.reader
@@ -54,9 +56,10 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/
 +  private final val SmallestInput = 4096
 +}
 diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+index abdc058..ea9de95 100644
 --- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
 +++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
-@@ -49,8 +49,9 @@
+@@ -49,8 +49,9 @@ object Tokenizer {
  }
  
  private final class StringTokenizer(str: String, comments: Boolean) extends Tokenizer {
@@ -68,16 +71,16 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/
  
    // the comments and blank lines skipped so far (comments on only), in source order
    private val recorded = new java.util.ArrayDeque[CommentRecord]
-@@ -418,7 +419,7 @@
-           val offset = in.offset
-           val line   = in.line
-           val column = in.column
--          val scalar = Scalar(scanPlainScalar(), ScalarStyle.Plain)
-+          val scalar = scanPlainScalar()
-           val range  = in.rangeFrom(offset, line, column)
-           // in a block collection the scalar stops at a `:` only when that is the value indicator
-           if (
-@@ -585,18 +586,18 @@
+@@ -290,7 +291,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
+     val offset = in.offset
+     val line   = in.line
+     val column = in.column
+-    val scalar = Scalar(scanPlainScalar(), ScalarStyle.Plain)
++    val scalar = scanPlainScalar()
+     val range  = in.rangeFrom(offset, line, column)
+     // in a block collection the scalar stops at a `:` only when that is the value indicator
+     if (
+@@ -609,18 +610,18 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
     * had to be passed over to see whether it goes on. Most scalars are on one line: those are cut
     * out of the input, without a builder.
     */
@@ -99,7 +102,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/
        } else {
          val sb = new java.lang.StringBuilder
          sb.append(str, from, end)
-@@ -619,7 +620,7 @@
+@@ -643,7 +644,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
              }
            }
          }) {}
@@ -109,7 +112,9 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/
      }
    }
 diff --git a/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/ScalarCacheSuite.scala b/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/ScalarCacheSuite.scala
---- a/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/ScalarCacheSuite.scala
+new file mode 100644
+index 0000000..c581eee
+--- /dev/null
 +++ b/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/ScalarCacheSuite.scala
 @@ -0,0 +1,37 @@
 +package org.virtuslab.yaml.internal.load.reader

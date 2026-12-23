@@ -28,6 +28,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E17 give an event its range without an Option (from open/) | REJECTED | +1.77% | +1.02% |
 | E18 tell the keys of a small mapping apart by length and two characters (from open/) | REJECTED | +0.13% | -0.02% |
 | E19 collect the entries of all open mappings in one array (from open/) | REJECTED | +0.26% | +2.04% |
+| E20 reuse the token of a short plain scalar that came before (from open/) | REJECTED | -5.27% | -13.55% |
 
 ### Position against the targets
 
@@ -281,3 +282,12 @@ Tests: pass (suite totals 2/1118/1075/9; yaml-test-suite 402/402); fuzzing again
 Notes: only the node benchmarks can gain. The patch in open/ was built on E17 and E18, both rejected; this one is the same change without them.
 First run, 3 rounds: JVM +0.95%, Native +1.59% (no clear win); measured again with 5 rounds, which decides.
 Rejected because: no clear win.
+
+## E20 — Reuse the token of a short plain scalar that came before (from open/) — REJECTED
+Hypothesis: in the corpus 80-92% of the plain keys and 43-63% of the plain values occurred before; each allocates a String, a byte array and a token (about 72 bytes), and a String that is the same object makes the duplicate check and the tag resolution cheaper (cached hash).
+Change: new `ScalarCache.scala` (with `ScalarCacheSuite`), used by `scanPlainScalar` in `Tokenizer.scala`.
+JVM:    score -5.27%; events core -6.96% (slower, B/op -16.46%); events dynamics -5.70% (slower, B/op -20.44%); events TC57 -3.30% (slower, B/op -19.23%); node core -6.89% (slower, B/op -14.33%); node dynamics -3.78% (slower, B/op -17.89%); node TC57 -4.93% (slower, B/op -16.74%)
+Native: score -13.55%; events core -13.21% (slower, B/op -12.92%); events dynamics -16.06% (slower, B/op -16.44%); events TC57 -11.76% (slower, B/op -15.38%); node core -10.07% (slower, B/op -10.37%); node dynamics -12.22% (slower, B/op -13.34%); node TC57 -17.72% (slower, B/op -12.38%)
+Tests: pass (suite totals 2/1121/1078/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 558581 valid, 0 differences
+Notes: node values may now share String objects, which nothing can observe except by reference comparison. The fuzzer also runs inputs over 4096 characters.  The last experiment: the maintainer asked to stop while it was measured.
+Rejected because: every benchmark is slower on both platforms, although 10-20% less is allocated. The look-up costs more than the short strings it saves. E21 needs this change and falls with it.
