@@ -20,6 +20,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E11 allocate nothing for an escape sequence that is valid | REJECTED | -0.40% | +0.56% |
 | E13 look back from the '#' instead of ahead from every space (from open/) | ACCEPTED f302c55 | +7.11% | +9.77% |
 | E14 compose the events while they are parsed (from open/) | REJECTED | +9.57% | +3.24% |
+| E15 keep the scanned tokens as kinds and positions, without an object each (from open/) | REJECTED | +1.75% | +12.17% |
 
 ### Position against the targets
 
@@ -183,3 +184,13 @@ Tests: pass (suite totals 2/1109/1066/9; yaml-test-suite 402/402); fuzzing again
 Notes: only the node benchmarks can gain; events are untouched.
 First run, 3 rounds: JVM +9.43%, Native +2.73% (native CorpusBench.fromStringToEvents, name=cgmes-core.yml slower 0.9729631126220654, native CorpusBench.fromStringToEvents, name=cgmes-dynamics.yml slower 0.96954918282027); measured again with 5 rounds, which decides.
 Rejected because: native CorpusBench.fromStringToEvents, name=cgmes-core.yml slower 0.9775057537397442, native CorpusBench.fromStringToEvents, name=cgmes-dynamics.yml slower 0.976107282973634, no clear win.
+
+## E15 — Keep the scanned tokens as kinds and positions, without an object each (from open/) — REJECTED
+Hypothesis: a mapping entry takes four tokens for two events: 4 x 24 bytes of `Token`, and a 40-byte range for the key and the value indicator that nothing reads.
+Change: `TokenQueue.scala` (parallel arrays), `Tokenizer.scala` (`peekKind`, `headRange`, `skipToken`), `TokenizerContext.scala` (`closeBlocks` and `appendDocumentMarker` replace the `List[Token]` builders), `ParserImpl.scala` (takes kinds instead of tokens), `TokenQueueSuite`.
+JVM:    score +1.75%; events core -3.46% (slower, B/op -27.89%); events dynamics -0.78% (overlap, B/op -27.98%); events TC57 -4.49% (slower, B/op -28.38%); node core +0.36% (overlap, B/op -23.42%); node dynamics +9.07% (faster, B/op -23.53%); node TC57 +10.77% (faster, B/op -23.89%)
+Native: score +12.17%; events core +9.16% (faster, B/op -31.34%); events dynamics +4.85% (overlap, B/op -31.41%); events TC57 +19.94% (faster, B/op -32.13%); node core +7.12% (faster, B/op -24.81%); node dynamics +7.69% (overlap, B/op -25.07%); node TC57 +25.81% (faster, B/op -25.49%)
+Tests: pass (suite totals 2/1103/1060/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559296 valid, 0 differences
+Notes: -
+First run, 3 rounds: JVM +2.00%, Native +12.86% (jvm CorpusBench.fromStringToEvents, name=cgmes-core.yml slower 0.9452421237699671, jvm CorpusBench.fromStringToEvents, name=cgmes-dynamics.yml slower 0.9691298641252046, jvm CorpusBench.fromStringToEvents, name=TC57CIM.yml slower 0.9673954401663563); measured again with 5 rounds, which decides.
+Rejected because: jvm CorpusBench.fromStringToEvents, name=cgmes-core.yml slower 0.9653897354798026, jvm CorpusBench.fromStringToEvents, name=TC57CIM.yml slower 0.9550821989517251.
