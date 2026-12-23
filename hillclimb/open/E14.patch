@@ -1,0 +1,534 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
+@@ -44,7 +44,7 @@
+ object ComposerImpl extends Composer {
+   // A lightweight mutable wrapper avoiding `Result` allocation per event.
+   private class Context(
+-      var events: List[Event],
++      val events: EventSource,
+       val maxDepth: Int,
+       val maxAliases: Int,
+       val duplicateKeys: DuplicateKeys,
+@@ -65,27 +65,32 @@
+   }
+ 
+   override def fromEvents(events: List[Event], settings: ParseSettings): Either[YamlError, Node] =
+-    if (events eq Nil) new Left(new ComposerError("No events available"))
+-    else {
+-      try {
+-        val ctx = new Context(
+-          events,
+-          settings.maxNestingDepth,
+-          settings.maxAliasesForCollections,
+-          settings.duplicateKeys,
+-          settings.comments,
+-          settings.mergeKeys
+-        )
+-        new Right(
+-          if (skipToDocument(ctx)) {
+-            val root = finishDocument(ctx, composeNode(ctx))
+-            if (ctx.comments) finishStream(ctx, root) else root
+-          } else emptyStream(ctx)
+-        )
+-      } catch {
+-        case err: ComposerError => new Left(err)
+-        case NonFatal(e)        => new Left(unexpected(e))
+-      }
++    fromEvents(new EventSource.FromList(events), settings)
++
++  /** Composes the first document of `events`, and reads no further than that takes. */
++  private[yaml] def fromEvents(
++      events: EventSource,
++      settings: ParseSettings
++  ): Either[YamlError, Node] =
++    try {
++      if (events.peek() eq null) throw new ComposerError("No events available")
++      val ctx = new Context(
++        events,
++        settings.maxNestingDepth,
++        settings.maxAliasesForCollections,
++        settings.duplicateKeys,
++        settings.comments,
++        settings.mergeKeys
++      )
++      new Right(
++        if (skipToDocument(ctx)) {
++          val root = finishDocument(ctx, composeNode(ctx))
++          if (ctx.comments) finishStream(ctx, root) else root
++        } else emptyStream(ctx)
++      )
++    } catch {
++      case err: YamlError => new Left(err)
++      case NonFatal(e)    => new Left(unexpected(e))
+     }
+ 
+   override def multipleFromEvents(
+@@ -93,7 +98,7 @@
+       settings: ParseSettings
+   ): Either[YamlError, List[Node]] = {
+     val ctx = new Context(
+-      events,
++      new EventSource.FromList(events),
+       settings.maxNestingDepth,
+       settings.maxAliasesForCollections,
+       settings.duplicateKeys,
+@@ -102,30 +107,30 @@
+     )
+ 
+     @tailrec
+-    def go(out: mutable.ListBuffer[Node]): List[Node] =
+-      ctx.events match {
+-        case e :: tail =>
+-          e.kind match {
+-            case _: EventKind.StreamEnd.type =>
+-              ctx.events = tail
+-              // comments after the last document are end comments of its root
+-              if (ctx.comments && out.nonEmpty) {
+-                val last = out.remove(out.size - 1)
+-                out.addOne(attachStreamEnd(ctx, last))
+-              }
+-              out.toList
+-            case _: EventKind.StreamStart.type | _: EventKind.DocumentEnd =>
+-              ctx.events = tail
+-              go(out)
+-            case k if isCommentEvent(k) =>
+-              ctx.events = tail
+-              hold(ctx, k)
+-              go(out)
+-            case _ =>
+-              go(out.addOne(finishDocument(ctx, composeNode(ctx))))
+-          }
+-        case _ => out.toList
+-      }
++    def go(out: mutable.ListBuffer[Node]): List[Node] = {
++      val e = ctx.events.peek()
++      if (e eq null) out.toList
++      else
++        e.kind match {
++          case _: EventKind.StreamEnd.type =>
++            ctx.events.skip()
++            // comments after the last document are end comments of its root
++            if (ctx.comments && out.nonEmpty) {
++              val last = out.remove(out.size - 1)
++              out.addOne(attachStreamEnd(ctx, last))
++            }
++            out.toList
++          case _: EventKind.StreamStart.type | _: EventKind.DocumentEnd =>
++            ctx.events.skip()
++            go(out)
++          case k if isCommentEvent(k) =>
++            ctx.events.skip()
++            hold(ctx, k)
++            go(out)
++          case _ =>
++            go(out.addOne(finishDocument(ctx, composeNode(ctx))))
++        }
++    }
+ 
+     try new Right(go(new mutable.ListBuffer[Node]))
+     catch {
+@@ -136,20 +141,21 @@
+ 
+   // Goes to the start of the first document; false when the stream ends without one.
+   @tailrec
+-  private def skipToDocument(ctx: Context): Boolean =
+-    ctx.events match {
+-      case e :: tail =>
+-        val k = e.kind
+-        if (isCommentEvent(k)) {
+-          ctx.events = tail
+-          hold(ctx, k)
+-          skipToDocument(ctx)
+-        } else if (k eq EventKind.StreamStart) {
+-          ctx.events = tail
+-          skipToDocument(ctx)
+-        } else k ne EventKind.StreamEnd
+-      case _ => true
++  private def skipToDocument(ctx: Context): Boolean = {
++    val e = ctx.events.peek()
++    if (e eq null) true
++    else {
++      val k = e.kind
++      if (isCommentEvent(k)) {
++        ctx.events.skip()
++        hold(ctx, k)
++        skipToDocument(ctx)
++      } else if (k eq EventKind.StreamStart) {
++        ctx.events.skip()
++        skipToDocument(ctx)
++      } else k ne EventKind.StreamEnd
+     }
++  }
+ 
+   // What a stream without documents is when one is asked for: an empty node, as the document of a
+   // lone `---` is, with the comments of the stream.
+@@ -163,16 +169,21 @@
+ 
+   // Comments between the `...` of the only document and the end of the stream.
+   private def finishStream(ctx: Context, root: Node): Node = {
+-    var rest = ctx.events
++    var n    = 0
++    var next = ctx.events.peek()
+     while (
+-      rest.nonEmpty && (isCommentEvent(rest.head.kind) ||
+-        rest.head.kind.isInstanceOf[EventKind.DocumentEnd])
+-    ) rest = rest.tail
+-    if (rest.isEmpty || (rest.head.kind ne EventKind.StreamEnd)) root // another document
++      (next ne null) &&
++      (isCommentEvent(next.kind) || next.kind.isInstanceOf[EventKind.DocumentEnd])
++    ) {
++      n += 1
++      next = ctx.events.peek(n)
++    }
++    if ((next eq null) || (next.kind ne EventKind.StreamEnd)) root // another document
+     else {
+-      while (ctx.events ne rest) {
+-        if (isCommentEvent(ctx.events.head.kind)) hold(ctx, ctx.events.head.kind)
+-        ctx.events = ctx.events.tail
++      while (n > 0) {
++        val kind = ctx.events.next().kind
++        if (isCommentEvent(kind)) hold(ctx, kind)
++        n -= 1
+       }
+       attachStreamEnd(ctx, root)
+     }
+@@ -350,17 +361,17 @@
+   }
+ 
+   // An inline comment that comes right after the node that just ended.
+-  private def takeInline(ctx: Context): Option[Comment] =
+-    ctx.events match {
+-      case e :: tail =>
+-        e.kind match {
+-          case c: EventKind.Comment if c.inline =>
+-            ctx.events = tail
+-            new Some(new Comment(CommentKind.Inline, c.text, c.column))
+-          case _ => None
+-        }
+-      case _ => None
+-    }
++  private def takeInline(ctx: Context): Option[Comment] = {
++    val e = ctx.events.peek()
++    if (e eq null) None
++    else
++      e.kind match {
++        case c: EventKind.Comment if c.inline =>
++          ctx.events.skip()
++          new Some(new Comment(CommentKind.Inline, c.text, c.column))
++        case _ => None
++      }
++  }
+ 
+   private def withComments(p: Presentation, c: Comments): Presentation =
+     if (c.isEmpty) p else p.withComments(c)
+@@ -369,16 +380,17 @@
+   private def finishDocument(ctx: Context, root: Node): Node =
+     if (!ctx.comments) root
+     else {
+-      while (ctx.events.nonEmpty && isCommentEvent(ctx.events.head.kind)) {
+-        hold(ctx, ctx.events.head.kind)
+-        ctx.events = ctx.events.tail
+-      }
+-      ctx.events match {
+-        case e :: _
+-            if !(e.kind.isInstanceOf[EventKind.DocumentEnd] || (e.kind eq EventKind.StreamEnd)) =>
+-          root
+-        case _ => attachEnd(ctx, root)
+-      }
++      var next = ctx.events.peek()
++      while ((next ne null) && isCommentEvent(next.kind)) {
++        hold(ctx, next.kind)
++        ctx.events.skip()
++        next = ctx.events.peek()
++      }
++      if (
++        (next eq null) || next.kind.isInstanceOf[EventKind.DocumentEnd] ||
++        (next.kind eq EventKind.StreamEnd)
++      ) attachEnd(ctx, root)
++      else root
+     }
+ 
+   private def attachEnd(ctx: Context, root: Node): Node = {
+@@ -523,10 +535,8 @@
+     ctx.aliasesToCollections = 0 // per document: composeNode reads one
+     var done = null: Node
+     while (done eq null) {
+-      val events = ctx.events
+-      if (events.isEmpty) missingEnd(stack)
+-      val head = events.head
+-      ctx.events = events.tail
++      val head = ctx.events.next()
++      if (head eq null) missingEnd(stack)
+       val top  = stack.peek() // null when no collection is open
+       val kind = head.kind
+       val node = kind match {
+@@ -580,16 +590,16 @@
+   private def rootMarks(ctx: Context, p: Presentation, parent: Frame): Presentation =
+     if (parent ne null) p
+     else {
+-      var rest = ctx.events
+-      while (ctx.comments && rest.nonEmpty && isCommentEvent(rest.head.kind)) rest = rest.tail
+-      val explicitEnd = rest match {
+-        case e :: _ =>
+-          e.kind match {
+-            case d: EventKind.DocumentEnd => d.explicit
+-            case _                        => false
+-          }
+-        case _ => false
+-      }
++      var n    = 0
++      var next = ctx.events.peek()
++      while (ctx.comments && (next ne null) && isCommentEvent(next.kind)) {
++        n += 1
++        next = ctx.events.peek(n)
++      }
++      val explicitEnd = (next ne null) && (next.kind match {
++        case d: EventKind.DocumentEnd => d.explicit
++        case _                        => false
++      })
+       if (ctx.explicitStart || explicitEnd)
+         p.withDocumentMarkers(ctx.explicitStart, explicitEnd)
+       else p
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/EventSource.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/EventSource.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/EventSource.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/EventSource.scala
+@@ -0,0 +1,93 @@
++package org.virtuslab.yaml.internal.load.compose
++
++import org.virtuslab.yaml.YamlError
++import org.virtuslab.yaml.internal.load.parse.Event
++import org.virtuslab.yaml.internal.load.parse.ParserImpl
++
++/** The events a composer reads, in order. `null` stands for the end of the events. */
++private[yaml] trait EventSource {
++
++  /** Takes the next event. */
++  def next(): Event
++
++  /** The event `n` places after the next one, which stays where it is. */
++  def peek(n: Int = 0): Event
++
++  final def skip(): Unit = next()
++}
++
++private[yaml] object EventSource {
++
++  final class FromList(private[this] var events: List[Event]) extends EventSource {
++    override def next(): Event =
++      if (events.isEmpty) null
++      else {
++        val event = events.head
++        events = events.tail
++        event
++      }
++
++    override def peek(n: Int): Event = {
++      var rest = events
++      var i    = n
++      while (i > 0 && rest.nonEmpty) {
++        rest = rest.tail
++        i -= 1
++      }
++      if (rest.isEmpty) null else rest.head
++    }
++  }
++
++  /**
++   * The events of a parser as it produces them, so that a document is composed without keeping
++   * all of its events. An error of the parser is thrown, and kept in `failure`: it goes before
++   * any error of the composer, which may come first when the two take turns.
++   */
++  final class FromParser(parser: ParserImpl) extends EventSource {
++    // events parsed ahead for `peek`: `ahead(0)` is the next one
++    private[this] var ahead      = new Array[Event](4)
++    private[this] var aheadCount = 0
++
++    /** The error of the parser, or null. */
++    var failure: YamlError = null
++
++    private def parse(): Event =
++      try parser.nextEventOrNull()
++      catch {
++        case e: YamlError =>
++          failure = e
++          throw e
++      }
++
++    override def next(): Event =
++      if (aheadCount == 0) parse()
++      else {
++        val event = ahead(0)
++        aheadCount -= 1
++        System.arraycopy(ahead, 1, ahead, 0, aheadCount)
++        ahead(aheadCount) = null
++        event
++      }
++
++    override def peek(n: Int): Event = {
++      var ended = false
++      while (aheadCount <= n && !ended) {
++        val event = parse()
++        if (event eq null) ended = true
++        else {
++          if (aheadCount == ahead.length) ahead = java.util.Arrays.copyOf(ahead, aheadCount * 2)
++          ahead(aheadCount) = event
++          aheadCount += 1
++        }
++      }
++      if (n < aheadCount) ahead(n) else null
++    }
++
++    /** Parses the rest of the input, for its errors only. */
++    def drain(): Unit =
++      if (failure eq null) {
++        try while (parser.nextEventOrNull() ne null) {}
++        catch { case e: YamlError => failure = e }
++      }
++  }
++}
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
+@@ -180,6 +180,14 @@
+       case NonFatal(e)    => new Left(unexpected(e))
+     }
+ 
++  /** The next event, or null after the last one. Throws a `YamlError` and nothing else. */
++  private[yaml] def nextEventOrNull(): Event =
++    try if (productions.nonEmpty || queued.nonEmpty) nextEvent() else null
++    catch {
++      case err: YamlError => throw err
++      case NonFatal(e)    => throw unexpected(e)
++    }
++
+   override def getNextEvent(): Either[YamlError, Event] =
+     try
+       new Right({
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala b/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala
+@@ -3,7 +3,7 @@
+ import org.virtuslab.yaml.internal.dump.present.PresenterImpl
+ import org.virtuslab.yaml.internal.dump.serialize.SerializerImpl
+ import org.virtuslab.yaml.internal.load.compose.ComposerImpl
+-import org.virtuslab.yaml.internal.load.parse.Event
++import org.virtuslab.yaml.internal.load.compose.EventSource
+ import org.virtuslab.yaml.internal.load.parse.Parser
+ import org.virtuslab.yaml.internal.load.parse.ParserImpl
+ import org.virtuslab.yaml.internal.load.reader.Tokenizer
+@@ -29,33 +29,36 @@
+       parseSettings: ParseSettings = ParseSettings.default
+   ): Either[YamlError, Node] = {
+     val parser = ParserImpl(Tokenizer.make(str, parseSettings.comments), parseSettings)
+-    parser.getEvents().flatMap(events => composeOne(events, parser.documentCount, parseSettings))
+-  }
+-
+-  // `parseYaml` reads one document: what to do with a stream of several is a setting
+-  private def composeOne(
+-      events: List[Event],
+-      documents: Int,
+-      settings: ParseSettings
+-  ): Either[YamlError, Node] =
+-    if (documents < 2) ComposerImpl.fromEvents(events, settings)
+-    else
+-      settings.multipleDocuments match {
+-        case MultipleDocuments.KeepFirst => ComposerImpl.fromEvents(events, settings)
+-        case MultipleDocuments.KeepLast =>
+-          ComposerImpl.multipleFromEvents(events, settings).flatMap { nodes =>
++    // the last of several documents: all of them have to be composed
++    if (parseSettings.multipleDocuments eq MultipleDocuments.KeepLast) {
++      parser.getEvents().flatMap { events =>
++        if (parser.documentCount < 2) ComposerImpl.fromEvents(events, parseSettings)
++        else
++          ComposerImpl.multipleFromEvents(events, parseSettings).flatMap { nodes =>
+             nodes.lastOption.toRight(new ComposerError("No events available"))
+           }
+-        case MultipleDocuments.Error =>
+-          Left(
+-            new ComposerError(
+-              "The input has more than one YAML document, but parseYaml reads one: use " +
+-                "parseManyYamls to read all of them, or set " +
+-                "ParseSettings.withMultipleDocuments(MultipleDocuments.KeepFirst) or " +
+-                "(MultipleDocuments.KeepLast)"
+-            )
+-          )
+       }
++    } else {
++      // the events are composed as they are parsed; what follows the first document is parsed for
++      // its errors, which go before those of the composer
++      val events = new EventSource.FromParser(parser)
++      val first  = ComposerImpl.fromEvents(events, parseSettings)
++      events.drain()
++      if (events.failure ne null) Left(events.failure)
++      else if (
++        parser.documentCount < 2 || (parseSettings.multipleDocuments eq MultipleDocuments.KeepFirst)
++      ) first
++      else
++        Left(
++          new ComposerError(
++            "The input has more than one YAML document, but parseYaml reads one: use " +
++              "parseManyYamls to read all of them, or set " +
++              "ParseSettings.withMultipleDocuments(MultipleDocuments.KeepFirst) or " +
++              "(MultipleDocuments.KeepLast)"
++          )
++        )
++    }
++  }
+ 
+   /** Parse multiple YAML documents from the given string.
+     *
+diff --git a/core/shared/src/test/scala/org/virtuslab/yaml/ComposeWhileParsingSuite.scala b/core/shared/src/test/scala/org/virtuslab/yaml/ComposeWhileParsingSuite.scala
+--- a/core/shared/src/test/scala/org/virtuslab/yaml/ComposeWhileParsingSuite.scala
++++ b/core/shared/src/test/scala/org/virtuslab/yaml/ComposeWhileParsingSuite.scala
+@@ -0,0 +1,50 @@
++package org.virtuslab.yaml
++
++/**
++ * `parseYaml` composes the first document while the input is still being parsed: which error wins
++ * and what happens to further documents must not depend on that.
++ */
++class ComposeWhileParsingSuite extends munit.FunSuite {
++
++  private val duplicate = "a: 1\na: 2\n"
++  private val broken    = "b: ]\n"
++  private val keepFirst =
++    ParseSettings.default.withMultipleDocuments(MultipleDocuments.KeepFirst)
++  private val keepLast =
++    ParseSettings.default.withMultipleDocuments(MultipleDocuments.KeepLast)
++
++  private def message(r: Either[YamlError, Node]): String = r.fold(_.msg, n => s"parsed $n")
++
++  test("an error of the composer is reported when the input is well-formed") {
++    assert(message(parseYaml(duplicate)).startsWith("Duplicate key"))
++  }
++
++  test("an error of the parser goes before an earlier one of the composer") {
++    assert(parseYaml(duplicate + broken).left.exists(!_.isInstanceOf[ComposerError]))
++    assert(parseYaml(duplicate + "---\n" + broken).left.exists(!_.isInstanceOf[ComposerError]))
++  }
++
++  test("several documents are an error, whatever the first one holds") {
++    assert(message(parseYaml(s"a\n---\nb\n")).contains("more than one YAML document"))
++    assert(message(parseYaml(s"$duplicate---\nb\n")).contains("more than one YAML document"))
++  }
++
++  test("KeepFirst ignores what later documents hold, but not that they are malformed") {
++    assertEquals(parseYaml(s"a\n---\n$duplicate")(keepFirst), Right(Node.ScalarNode("a")))
++    assert(parseYaml(s"a\n---\n$broken")(keepFirst).isLeft)
++  }
++
++  test("KeepLast composes every document") {
++    assertEquals(parseYaml(s"a\n---\nb\n")(keepLast), Right(Node.ScalarNode("b")))
++    assert(message(parseYaml(s"$duplicate---\nb\n")(keepLast)).startsWith("Duplicate key"))
++  }
++
++  test("comments that need events further ahead") {
++    val settings = ParseSettings.default.withComments(true)
++    val input    = "# one\n---\na: 1 # two\n# three\n\n# four\n...\n# five\n"
++    val one      = parseYaml(input)(settings)
++    val many     = parseManyYamls(input)(settings).map(_.head)
++    assert(one.isRight)
++    assert(one.exists(n => many.exists(n.sameAs(_))))
++  }
++}

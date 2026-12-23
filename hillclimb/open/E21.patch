@@ -1,0 +1,45 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
+@@ -480,10 +480,10 @@
+         productions.push(ParseFlowSeqEntryOpt)
+         openCollection(new EventKind.SequenceStart(metadata, flow = true), takeRange())
+       case s: TokenKind.Scalar =>
+-        Event(
+-          new EventKind.Scalar(s.value, s.scalarStyle, withHeader(metadata, s.blockHeader)),
+-          takeRange()
+-        )
++        val scalar =
++          if ((metadata eq NodeEventMetadata.empty) && s.blockHeader == 0) s.event
++          else new EventKind.Scalar(s.value, s.scalarStyle, withHeader(metadata, s.blockHeader))
++        Event(scalar, takeRange())
+       case _ =>
+         // An empty node keeps whatever tag/anchor the input gave it; the composer
+         // resolves an untagged empty plain scalar to null.
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/token/Token.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/token/Token.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/token/Token.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/token/Token.scala
+@@ -5,6 +5,7 @@
+ import org.virtuslab.yaml.internal.load.TagHandle
+ import org.virtuslab.yaml.internal.load.TagPrefix
+ import org.virtuslab.yaml.internal.load.TagValue
++import org.virtuslab.yaml.internal.load.parse.EventKind
+ import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
+ 
+ final case class Token(kind: TokenKind, range: Range) {
+@@ -43,7 +44,14 @@
+    * there is none).
+    */
+   case class Scalar private (value: String, scalarStyle: ScalarStyle, blockHeader: Int)
+-      extends TokenKind
++      extends TokenKind {
++
++    /**
++     * What the parser makes of a scalar without properties and header, which is nearly every one.
++     * It is here so that a token that is used again brings its event along.
++     */
++    private[load] val event: EventKind.Scalar = new EventKind.Scalar(value, scalarStyle)
++  }
+ 
+   object Scalar {
+     def apply(

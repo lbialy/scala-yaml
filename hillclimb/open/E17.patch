@@ -1,0 +1,143 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
+@@ -486,8 +486,8 @@
+     }
+ 
+   // The column where a block collection's entries start, -1 when the event has no position.
+-  private def blockColumn(pos: Option[Range]): Int =
+-    if (pos.isDefined) pos.get.startColumn else -1
++  private def blockColumn(range: Range): Int =
++    if (range ne null) range.startColumn else -1
+ 
+   // The presentation of a block collection whose entries start at `column` (from blockColumn);
+   // `parent` is the open collection around it. Kept apart from blockColumn: a tuple of the two
+@@ -540,17 +540,17 @@
+       val top  = stack.peek() // null when no collection is open
+       val kind = head.kind
+       val node = kind match {
+-        case s: EventKind.Scalar => composeScalar(ctx, s, head.pos, top)
++        case s: EventKind.Scalar => composeScalar(ctx, s, head.range, top)
+         case _: EventKind.MappingEnd.type
+             if top.isInstanceOf[MapFrame] && (top.asInstanceOf[MapFrame].key eq null) =>
+           endMapping(ctx, stack)
+         case ms: EventKind.MappingStart =>
+-          startMapping(ctx, stack, ms, head.pos, top)
++          startMapping(ctx, stack, ms, head.range, top)
+           null
+         case _: EventKind.SequenceEnd.type if top.isInstanceOf[SeqFrame] =>
+           endSequence(ctx, stack)
+         case ss: EventKind.SequenceStart =>
+-          startSequence(ctx, stack, ss, head.pos, top)
++          startSequence(ctx, stack, ss, head.range, top)
+           null
+         case other => otherEvent(ctx, other)
+       }
+@@ -608,7 +608,7 @@
+   private def composeScalar(
+       ctx: Context,
+       s: EventKind.Scalar,
+-      pos: Option[Range],
++      range: Range,
+       top: Frame
+   ): Node = {
+     val tag = s.metadata.tag match {
+@@ -633,7 +633,7 @@
+         sp = withComments(sp, Comments(takeBlock(ctx), None, Nil))
+       }
+     }
+-    val node = new Node.ScalarNode(s.value, tag, pos, sp)
++    val node = new Node.ScalarNode(s.value, tag, Option(range), sp)
+     s.metadata.anchor match {
+       case Some(a) => ctx.getAliases.put(a, node)
+       case _       =>
+@@ -645,7 +645,7 @@
+       ctx: Context,
+       stack: FrameStack,
+       ss: EventKind.SequenceStart,
+-      pos: Option[Range],
++      range: Range,
+       top: Frame
+   ): Unit = {
+     if (stack.size >= ctx.maxDepth) throw new ComposerError(NestingLimit.message(ctx.maxDepth))
+@@ -660,7 +660,7 @@
+       if (ctx.comments) frame.blockComments = takeBlock(ctx)
+       stack.push(frame)
+     } else {
+-      val column = blockColumn(pos)
++      val column = blockColumn(range)
+       stack.push(
+         new SeqFrame(ss.metadata.anchor, tag, blockPresentation(ss.metadata, column, top), column)
+       )
+@@ -671,7 +671,7 @@
+       ctx: Context,
+       stack: FrameStack,
+       ms: EventKind.MappingStart,
+-      pos: Option[Range],
++      range: Range,
+       top: Frame
+   ): Unit = {
+     if (stack.size >= ctx.maxDepth) throw new ComposerError(NestingLimit.message(ctx.maxDepth))
+@@ -686,7 +686,7 @@
+       if (ctx.comments) frame.blockComments = takeBlock(ctx)
+       stack.push(frame)
+     } else {
+-      val column = blockColumn(pos)
++      val column = blockColumn(range)
+       stack.push(
+         new MapFrame(ms.metadata.anchor, tag, blockPresentation(ms.metadata, column, top), column)
+       )
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/Event.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/Event.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/Event.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/Event.scala
+@@ -15,14 +15,20 @@
+  * sequence ::= SEQUENCE-START node* SEQUENCE-END
+  * mapping ::= MAPPING-START (node node)* MAPPING-END
+  */
+-final case class Event(kind: EventKind, pos: Option[Range])
++final case class Event(kind: EventKind, range: Range) {
++
++  /** Where the event is; `None` when `range` is null (events that were not read from an input). */
++  def pos: Option[Range] = Option(range)
++
++  override def toString: String = s"Event($kind,$pos)"
++}
+ object Event {
+   import EventKind._
+ 
+-  val streamStart = Event(StreamStart, None)
+-  val streamEnd   = Event(StreamEnd, None)
++  val streamStart = new Event(StreamStart, null)
++  val streamEnd   = new Event(StreamEnd, null)
+ 
+-  def apply(kind: EventKind, pos: Range): Event = new Event(kind, new Some(pos))
++  def apply(kind: EventKind, pos: Option[Range]): Event = new Event(kind, pos.orNull)
+ }
+ 
+ sealed abstract class EventKind
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
+@@ -138,10 +138,9 @@
+     else {
+       val event = getNextEventImpl()
+       // the comments located before the event come first
+-      val before = in.takeCommentsBefore(event.pos match {
+-        case Some(range) => range.start.offset
+-        case None        => Int.MaxValue
+-      })
++      val before = in.takeCommentsBefore(
++        if (event.range eq null) Int.MaxValue else event.range.startOffset
++      )
+       if (before eq Nil) event
+       else {
+         before.foreach { c =>
+@@ -149,7 +148,7 @@
+             new Event(
+               if (c.blank) EventKind.BlankLine
+               else new EventKind.Comment(c.text, c.inline, c.column),
+-              None
++              null
+             )
+           )
+         }

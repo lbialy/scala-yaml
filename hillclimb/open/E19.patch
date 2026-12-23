@@ -1,0 +1,222 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
+@@ -57,6 +57,8 @@
+     // the document being composed: whether `---` was written, and its aliases to collections
+     var explicitStart: Boolean    = false
+     var aliasesToCollections: Int = 0
++    // the entries of the open mappings
++    val mappings: OrderedNodeMap.Builder = new OrderedNodeMap.Builder
+ 
+     def getAliases: java.util.HashMap[Anchor, Node] = {
+       if (aliases eq null) aliases = new java.util.HashMap[Anchor, Node]
+@@ -445,13 +447,14 @@
+       anchor: Option[Anchor],
+       val tag: Tag,
+       presentation: Presentation,
+-      column: Int
++      column: Int,
++      // for the builder of the entries, when this mapping closes
++      val outerEntries: Int
+   ) extends Frame(anchor, presentation, column) {
+-    val mappings: OrderedNodeMap.Builder = new OrderedNodeMap.Builder
+-    var key: Node                        = null // waiting for its value
+-    var mergeKey: Node                   = null // `<<`, whose entry is not among `mappings`
+-    var mergeValue: Node                 = null
+-    var firstChildPos: Option[Range]     = None
++    var key: Node                    = null // waiting for its value
++    var mergeKey: Node               = null // `<<`, whose entry is not among `mappings`
++    var mergeValue: Node             = null
++    var firstChildPos: Option[Range] = None
+   }
+ 
+   // The tag of a node written with one; the non-specific tag `!` says that the kind of the node
+@@ -570,7 +573,7 @@
+         else {
+           if (ctx.mergeKeys && isMergeKey(f.key))
+             holdMerge(ctx, f, node, kind.isInstanceOf[EventKind.Alias])
+-          else f.mappings.addOne(f.key, node)
++          else ctx.mappings.addOne(f.key, node)
+           f.firstChildPos = f.key.pos
+           f.key = null
+         }
+@@ -681,14 +684,21 @@
+         ms.metadata.anchor,
+         tag,
+         decorate(Presentation.flowCollectionPresentation, ms.metadata),
+-        -1
++        -1,
++        ctx.mappings.open()
+       )
+       if (ctx.comments) frame.blockComments = takeBlock(ctx)
+       stack.push(frame)
+     } else {
+       val column = blockColumn(range)
+       stack.push(
+-        new MapFrame(ms.metadata.anchor, tag, blockPresentation(ms.metadata, column, top), column)
++        new MapFrame(
++          ms.metadata.anchor,
++          tag,
++          blockPresentation(ms.metadata, column, top),
++          column,
++          ctx.mappings.open()
++        )
+       )
+     }
+   }
+@@ -712,13 +722,14 @@
+     val f = stack.pop().asInstanceOf[MapFrame]
+     // keys must be unique: fail, or keep the last value of a repeated key
+     if (ctx.duplicateKeys eq DuplicateKeys.Error) {
+-      val duplicate = f.mappings.firstDuplicate()
++      val duplicate = ctx.mappings.firstDuplicate()
+       if (duplicate ne null) throw new ComposerError(duplicateKeyMessage(duplicate))
+-    } else f.mappings.keepLast()
++    } else ctx.mappings.keepLast()
+     val p =
+       if (ctx.comments) withComments(f.presentation, collectionComments(ctx, f, stack.peek()))
+       else f.presentation
+-    val own = f.mappings.result()
++    val own = ctx.mappings.result()
++    ctx.mappings.close(f.outerEntries)
+     val node = new Node.MappingNode(
+       if (f.mergeValue eq null) own else merged(own, f.mergeValue),
+       f.tag,
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
+@@ -100,33 +100,54 @@
+   private final val ScanLimit     = 8
+   private final val PairwiseLimit = 8
+ 
+-  /** Collects entries in order; `result()` hands the array over without copying when it is full. */
++  /**
++   * Collects the entries of a mapping in order. One builder serves all the open mappings of a
++   * document: `open` starts a mapping inside the current one, whose entries wait below in the same
++   * array until `close`. So a mapping costs its result only, however it grew.
++   */
+   final class Builder {
+-    private var arr  = new Array[AnyRef](8)
+-    private var size = 0
++    private var arr   = new Array[AnyRef](32)
++    private var from  = 0 // the first entry of the current mapping
++    private var until = 0
++
++    private def size: Int         = until - from
++    private def key(i: Int): Node = arr(2 * (from + i)).asInstanceOf[Node]
++
++    /** Starts a mapping; returns what `close` needs to go back to the one around it. */
++    def open(): Int = {
++      val outer = from
++      from = until
++      outer
++    }
+ 
+-    def addOne(key: Node, value: Node): Unit = {
+-      if (2 * size == arr.length) arr = java.util.Arrays.copyOf(arr, arr.length * 2)
+-      arr(2 * size) = key
+-      arr(2 * size + 1) = value
+-      size += 1
++    /** Drops the entries of the current mapping and goes back to the one around it. */
++    def close(outer: Int): Unit = {
++      until = from
++      from = outer
+     }
+ 
+-    def result(): OrderedNodeMap = {
+-      val exact = if (arr.length == 2 * size) arr else java.util.Arrays.copyOf(arr, 2 * size)
+-      new OrderedNodeMap(exact, size)
++    def addOne(key: Node, value: Node): Unit = {
++      val i = 2 * until
++      if (i == arr.length) arr = java.util.Arrays.copyOf(arr, arr.length * 2)
++      arr(i) = key
++      arr(i + 1) = value
++      until += 1
+     }
+ 
++    /** The current mapping. */
++    def result(): OrderedNodeMap =
++      new OrderedNodeMap(java.util.Arrays.copyOfRange(arr, 2 * from, 2 * until), size)
++
+     /** The second key of two equal keys among the entries so far, or null. */
+     def firstDuplicate(): Node =
+       if (size < 2 || size <= PairwiseLimit && differAtAGlance) null
+       else if (size <= PairwiseLimit) {
+         var i = 1
+         while (i < size) {
+-          val key = arr(2 * i).asInstanceOf[Node]
+-          var j   = 0
++          val next = key(i)
++          var j    = 0
+           while (j < i) {
+-            if (sameKey(arr(2 * j).asInstanceOf[Node], key)) return key
++            if (sameKey(key(j), next)) return next
+             j += 1
+           }
+           i += 1
+@@ -137,11 +158,11 @@
+         val mask  = slots.length - 1
+         var i     = 0
+         while (i < size) {
+-          val key = arr(2 * i).asInstanceOf[Node]
+-          var s   = slot(key, mask)
+-          var at  = slots(s)
++          val next = key(i)
++          var s    = slot(next, mask)
++          var at   = slots(s)
+           while (at != 0) {
+-            if (sameKey(arr(2 * (at - 1)).asInstanceOf[Node], key)) return key
++            if (sameKey(key(at - 1), next)) return next
+             s = (s + 1) & mask
+             at = slots(s)
+           }
+@@ -158,7 +179,7 @@
+       var seen = 0L
+       var i    = 0
+       while (i < size) {
+-        arr(2 * i) match {
++        key(i) match {
+           case s: Node.ScalarNode =>
+             val v = s.value
+             val n = v.length
+@@ -181,28 +202,28 @@
+       if (firstDuplicate() ne null) {
+         val slots = newSlots()
+         val mask  = slots.length - 1
+-        val out   = new Array[AnyRef](arr.length)
+-        var kept  = 0
++        val n     = size
++        var kept  = 0 // the entries kept so far are at the front: never past the one being read
+         var i     = 0
+-        while (i < size) {
+-          val key = arr(2 * i).asInstanceOf[Node]
+-          var s   = slot(key, mask)
+-          var at  = slots(s)
+-          while ((at != 0) && !sameKey(out(2 * (at - 1)).asInstanceOf[Node], key)) {
++        while (i < n) {
++          val next  = key(i)
++          val value = arr(2 * (from + i) + 1)
++          var s     = slot(next, mask)
++          var at    = slots(s)
++          while ((at != 0) && !sameKey(key(at - 1), next)) {
+             s = (s + 1) & mask
+             at = slots(s)
+           }
+-          if (at != 0) out(2 * (at - 1) + 1) = arr(2 * i + 1)
++          if (at != 0) arr(2 * (from + at - 1) + 1) = value
+           else {
+-            out(2 * kept) = key
+-            out(2 * kept + 1) = arr(2 * i + 1)
++            arr(2 * (from + kept)) = next
++            arr(2 * (from + kept) + 1) = value
+             kept += 1
+             slots(s) = kept
+           }
+           i += 1
+         }
+-        arr = out
+-        size = kept
++        until = from + kept
+       }
+ 
+     // Node equality without `==` on AnyRef, which goes through BoxesRunTime.equals; most keys

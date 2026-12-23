@@ -148,3 +148,6 @@ JVM:    score -0.40%; events core +0.32% (overlap, B/op -0.28%); events dynamics
 Native: score +0.56%; events core +0.81% (overlap, B/op -0.00%); events dynamics +0.43% (overlap, B/op -0.00%); events TC57 -1.18% (overlap, B/op +0.00%); node core +0.33% (overlap, B/op -0.00%); node dynamics +1.47% (overlap, B/op -0.00%); node TC57 +1.54% (overlap, B/op -0.00%)
 Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
 Notes: rejected because no benchmark is clearly faster on either platform. The last experiment: the maintainer asked to stop while it was measured.
+
+## Stopped after E11 (7 accepted, 4 rejected)
+The maintainer asked to stop. `sbt '++2.13.18 core/test' coreJS/test`: pass (1019 and 976 tests). The gate and the 3-round measurement of the targets were skipped as told; the last ones are those of the checkpoint after E7. E12 to E21 are unmeasured patches in `hillclimb/open/`. Summary: `hillclimb/REPORT.md`.

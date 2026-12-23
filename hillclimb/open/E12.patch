@@ -1,0 +1,43 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+@@ -872,7 +872,14 @@
+     new TokenKind.Directive("YAML", s"$major.$minor")
+   }
+ 
+-  def skipUntilNextToken(): Unit = {
++  private def skipUntilNextToken(): Unit = {
++    skipSpaces()
++    // most tokens are at the cursor or a few spaces after it
++    if (in.peek() <= '#') skipToNextLines()
++  }
++
++  // white space, line breaks and comments up to the next token
++  private def skipToNextLines(): Unit = {
+     var c           = 0
+     var passedBreak = false
+     while ({
+@@ -1159,7 +1166,7 @@
+     }
+   }
+ 
+-  // the number written with the `digits` hexadecimal digits after the `\\x`, `\\u` or `\\U` at the cursor
++  // the number an escape sequence writes with `digits` hexadecimal digits; the cursor is on its backslash
+   private def hexEscape(digits: Int): Int = {
+     var code = 0
+     var i    = 0
+@@ -1206,9 +1213,11 @@
+     var continue   = true
+     while (continue) {
+       skipSpaces()
+-      if (in.peek() == '\t') checkTabIndent(allowComment = !quoted)
+-      if (in.isWhite) in.skipCharacter()
+-      else if (in.isNewline) {
++      val c = in.peek()
++      if (c == '\t') {
++        checkTabIndent(allowComment = !quoted)
++        in.skipCharacter()
++      } else if (Chars.isBreak(c)) {
+         emptyLines += 1
+         in.skipCharacter()
+       } else continue = false

@@ -1,0 +1,1307 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
+@@ -4,11 +4,10 @@
+ import scala.util.control.NonFatal
+ import org.virtuslab.yaml.{ComposerError, ParseSettings, ScannerError}
+ import org.virtuslab.yaml.internal.load.NestingLimit
+-import org.virtuslab.yaml.{CoreSchemaTag, CustomTag, ParseError, Tag, YamlError}
++import org.virtuslab.yaml.{CoreSchemaTag, CustomTag, ParseError, Range, Tag, YamlError}
+ import org.virtuslab.yaml.internal.load.TagValue
+ import org.virtuslab.yaml.internal.load.reader.Tokenizer
+ import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
+-import org.virtuslab.yaml.internal.load.reader.token.Token
+ import org.virtuslab.yaml.internal.load.reader.token.TokenKind
+ 
+ import scala.annotation.switch
+@@ -159,17 +158,28 @@
+       }
+     }
+ 
+-  // a collection starts at `token`
+-  private def openCollection(token: Token): Unit = {
++  // the start event of a collection
++  private def openCollection(start: EventKind, range: Range): Event = {
+     depth += 1
+-    if (depth > maxDepth) throw ScannerError.from(token.range, NestingLimit.message(maxDepth))
++    if (depth > maxDepth) throw ScannerError.from(range, NestingLimit.message(maxDepth))
++    Event(start, range)
+   }
+ 
+-  private def endCollection(kind: EventKind, token: Token): Event = {
++  private def endCollection(end: EventKind, range: Range): Event = {
+     depth -= 1
+-    Event(kind, token.range)
++    Event(end, range)
+   }
+ 
++  // takes the next token, of which only the range is still needed
++  private def takeRange(): Range = {
++    val range = in.headRange
++    in.skipToken()
++    range
++  }
++
++  private def expected(what: TokenKind): ParseError = ParseError.from(what, in.peekTokenUnsafe())
++  private def expected(what: String): ParseError    = ParseError.from(what, in.peekTokenUnsafe())
++
+   def getEvents(): Either[YamlError, List[Event]] =
+     try {
+       val events = new mutable.ListBuffer[Event]
+@@ -210,62 +220,57 @@
+   }
+ 
+   // Nothing may follow the last document: `[a] ]` is not a document and a stray token.
+-  private def parseStreamEnd(token: Token) =
+-    if (token.kind eq TokenKind.StreamEnd) {
+-      if (directivesPending) throw ParseError.from(TokenKind.DocumentStart, token)
+-      Event(EventKind.StreamEnd, token.range)
+-    } else throw ParseError.from(TokenKind.StreamEnd, token)
++  private def parseStreamEnd(kind: TokenKind) =
++    if (kind eq TokenKind.StreamEnd) {
++      if (directivesPending) throw expected(TokenKind.DocumentStart)
++      Event(EventKind.StreamEnd, in.headRange)
++    } else throw expected(TokenKind.StreamEnd)
+ 
+-  private def parseStreamStart(token: Token) = {
++  private def parseStreamStart() = {
+     productions.push(ParseStreamEnd)
+     productions.push(ParseDocumentStartOpt)
+-    Event(EventKind.StreamStart, token.range)
++    Event(EventKind.StreamStart, in.headRange)
+   }
+ 
+-  private def parseDocumentStart(token: Token) = {
+-    if (directivesPending && (token.kind ne TokenKind.DocumentStart)) {
+-      throw ParseError.from(TokenKind.DocumentStart, token)
++  private def parseDocumentStart(kind: TokenKind) = {
++    if (directivesPending && (kind ne TokenKind.DocumentStart)) {
++      throw expected(TokenKind.DocumentStart)
+     }
+     directivesPending = false
+     yamlDirectiveSeen = false
+     documents += 1
+     productions.push(ParseDocumentEnd)
+     productions.push(ParseNode)
+-    Event(
+-      new EventKind.DocumentStart(explicit = {
+-        (token.kind eq TokenKind.DocumentStart) && {
+-          in.popToken()
+-          true
+-        }
+-      }),
+-      token.range
+-    )
++    val explicit = kind eq TokenKind.DocumentStart
++    val range    = in.headRange
++    if (explicit) in.skipToken()
++    Event(new EventKind.DocumentStart(explicit), range)
+   }
+ 
+-  private def parseDocumentStartOpt(token: Token) = {
+-    token.kind match {
++  private def parseDocumentStartOpt(kind: TokenKind) = {
++    kind match {
+       case _: TokenKind.TagDirective | _: TokenKind.Directive
+           if documents > 0 && !lastEndedExplicit =>
+         // a directive after a document needs the `...` that ends it first
+-        throw ParseError.from(TokenKind.DocumentEnd, token)
++        throw expected(TokenKind.DocumentEnd)
+       case td: TokenKind.TagDirective =>
+         if (!tagHandlesSeen.add(td.handle.value)) {
+-          throw ParseError.from("A single %TAG directive for each handle", token)
++          throw expected("A single %TAG directive for each handle")
+         }
+         directives.update(td.handle.value, td.prefix.value)
+         directivesPending = true
+-        in.popToken()
++        in.skipToken()
+         productions.push(ParseDocumentStartOpt) // call self once again
+       case d: TokenKind.Directive =>
+         if (d.name == "YAML") {
+-          if (yamlDirectiveSeen) throw ParseError.from("A single %YAML directive", token)
++          if (yamlDirectiveSeen) throw expected("A single %YAML directive")
+           yamlDirectiveSeen = true
+         }
+         directivesPending = true
+-        in.popToken()
++        in.skipToken()
+         productions.push(ParseDocumentStartOpt) // call self once again
+       case _: TokenKind.DocumentEnd.type => // document end marker without preceding document
+-        in.popToken()
++        in.skipToken()
+         productions.push(ParseDocumentStartOpt) // call self once again
+       case _: TokenKind.DocumentStart.type =>
+         productions.push(ParseDocumentStartOpt)
+@@ -274,7 +279,7 @@
+           _: TokenKind.FlowMappingStart.type | _: TokenKind.FlowSequenceStart.type |
+           _: TokenKind.Anchor | _: TokenKind.Tag =>
+         if (documents > 0 && !lastEndedExplicit)
+-          throw ParseError.from(TokenKind.DocumentStart, token)
++          throw expected(TokenKind.DocumentStart)
+         productions.push(ParseDocumentStartOpt)
+         productions.push(ParseDocumentStart)
+       case _ =>
+@@ -282,90 +287,82 @@
+     getNextEventImpl()
+   }
+ 
+-  private def parseDocumentEnd(token: Token) = {
++  private def parseDocumentEnd(kind: TokenKind) = {
+     clearDirectives()
+-    lastEndedExplicit = token.kind eq TokenKind.DocumentEnd
+-    Event(
+-      EventKind.DocumentEnd(explicit = {
+-        (token.kind eq TokenKind.DocumentEnd) && {
+-          in.popToken()
+-          true
+-        }
+-      }),
+-      token.range
+-    )
++    lastEndedExplicit = kind eq TokenKind.DocumentEnd
++    val explicit = kind eq TokenKind.DocumentEnd
++    val range    = in.headRange
++    if (explicit) in.skipToken()
++    Event(new EventKind.DocumentEnd(explicit), range)
+   }
+ 
+-  private def parseMappingEnd(token: Token) =
+-    if (token.kind eq TokenKind.BlockEnd) {
+-      in.popToken()
+-      endCollection(EventKind.MappingEnd, token)
+-    } else throw ParseError.from(TokenKind.BlockEnd, token)
+-
+-  private def parseMappingEntry(token: Token) =
+-    if (token.kind eq TokenKind.MappingKey) {
+-      in.popToken()
++  private def parseMappingEnd(kind: TokenKind) =
++    if (kind eq TokenKind.BlockEnd) {
++      endCollection(EventKind.MappingEnd, takeRange())
++    } else throw expected(TokenKind.BlockEnd)
++
++  private def parseMappingEntry(kind: TokenKind) =
++    if (kind eq TokenKind.MappingKey) {
++      in.skipToken()
+       // the key is any node: only an explicit key (`? `) can be a block collection
+       productions.push(ParseMappingEntryOpt)
+       productions.push(ParseMappingValue)
+-      parseMappingEntryNode(in.peekTokenUnsafe())
+-    } else if (token.kind eq TokenKind.MappingValue) {
++      parseMappingEntryNode(in.peekKind())
++    } else if (kind eq TokenKind.MappingValue) {
+       // an empty key: `: a`
+       productions.push(ParseMappingEntryOpt)
+       productions.push(ParseMappingValue)
+-      Event(new EventKind.Scalar(""), token.range)
+-    } else throw ParseError.from(TokenKind.MappingKey, token)
++      Event(new EventKind.Scalar(""), in.headRange)
++    } else throw expected(TokenKind.MappingKey)
+ 
+-  private def parseMappingValue(token: Token) =
+-    if (token.kind eq TokenKind.MappingValue) {
+-      in.popToken()
+-      parseMappingEntryNode(in.peekTokenUnsafe())
+-    } else if ((token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.BlockEnd)) {
++  private def parseMappingValue(kind: TokenKind) =
++    if (kind eq TokenKind.MappingValue) {
++      in.skipToken()
++      parseMappingEntryNode(in.peekKind())
++    } else if ((kind eq TokenKind.MappingKey) || (kind eq TokenKind.BlockEnd)) {
+       // an explicit key without a value: `? a`
+-      Event(new EventKind.Scalar(""), token.range)
+-    } else throw ParseError.from(TokenKind.MappingValue, token)
++      Event(new EventKind.Scalar(""), in.headRange)
++    } else throw expected(TokenKind.MappingValue)
+ 
+   // The key (after `?`) and the value of a mapping entry may be a block sequence at the
+   // indentation of the mapping, which has no start token of its own; an anchor or a tag may come
+   // before it.
+-  private def parseMappingEntryNode(token: Token) =
+-    parseNode(token, indentlessSequence = true)
++  private def parseMappingEntryNode(kind: TokenKind) =
++    parseNode(kind, indentlessSequence = true)
+ 
+-  private def parseMappingSequenceEnd(token: Token) =
+-    endCollection(EventKind.SequenceEnd, token)
++  private def parseMappingSequenceEnd() =
++    endCollection(EventKind.SequenceEnd, in.headRange)
+ 
+-  private def parseMappingEntryOpt(token: Token) = {
+-    if ((token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.MappingValue)) {
+-      parseMappingEntry(token)
++  private def parseMappingEntryOpt(kind: TokenKind) = {
++    if ((kind eq TokenKind.MappingKey) || (kind eq TokenKind.MappingValue)) {
++      parseMappingEntry(kind)
+     } else getNextEventImpl()
+   }
+ 
+-  private def parseSequenceEnd(token: Token) =
+-    if (token.kind eq TokenKind.BlockEnd) {
+-      in.popToken()
+-      endCollection(EventKind.SequenceEnd, token)
+-    } else throw ParseError.from(TokenKind.BlockEnd, token)
+-
+-  private def parseSequenceEntry(token: Token) =
+-    if (token.kind eq TokenKind.SequenceValue) {
+-      in.popToken()
++  private def parseSequenceEnd(kind: TokenKind) =
++    if (kind eq TokenKind.BlockEnd) {
++      endCollection(EventKind.SequenceEnd, takeRange())
++    } else throw expected(TokenKind.BlockEnd)
++
++  private def parseSequenceEntry(kind: TokenKind) =
++    if (kind eq TokenKind.SequenceValue) {
++      in.skipToken()
+       productions.push(ParseSequenceEntryOpt)
+-      parseNode(in.peekTokenUnsafe())
+-    } else throw ParseError.from(TokenKind.SequenceValue, token)
++      parseNode(in.peekKind())
++    } else throw expected(TokenKind.SequenceValue)
+ 
+-  private def parseSequenceEntryOpt(token: Token) =
+-    if (token.kind eq TokenKind.SequenceValue) parseSequenceEntry(token)
++  private def parseSequenceEntryOpt(kind: TokenKind) =
++    if (kind eq TokenKind.SequenceValue) parseSequenceEntry(kind)
+     else getNextEventImpl()
+ 
+-  private def parseFlowMappingEnd(token: Token) =
+-    if (token.kind eq TokenKind.FlowMappingEnd) {
+-      in.popToken()
+-      endCollection(EventKind.MappingEnd, token)
+-    } else throw ParseError.from(TokenKind.FlowMappingEnd, token)
+-
+-  // `token` starts a node inside a flow collection
+-  private def startsFlowNode(token: Token): Boolean =
+-    token.kind match {
++  private def parseFlowMappingEnd(kind: TokenKind) =
++    if (kind eq TokenKind.FlowMappingEnd) {
++      endCollection(EventKind.MappingEnd, takeRange())
++    } else throw expected(TokenKind.FlowMappingEnd)
++
++  // `kind` starts a node inside a flow collection
++  private def startsFlowNode(kind: TokenKind): Boolean =
++    kind match {
+       case _: TokenKind.Scalar | _: TokenKind.Alias | _: TokenKind.Anchor | _: TokenKind.Tag |
+           TokenKind.FlowMappingStart | TokenKind.FlowSequenceStart =>
+         true
+@@ -374,64 +371,62 @@
+ 
+   // An entry of a flow mapping: `key: value`, `? key : value`, or one with the key, the value or
+   // (after a `?`) both left out.
+-  private def parseFlowMappingEntryOpt(token: Token) =
++  private def parseFlowMappingEntryOpt(kind: TokenKind) =
+     if (
+-      (token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.MappingValue) ||
+-      startsFlowNode(token)
++      (kind eq TokenKind.MappingKey) || (kind eq TokenKind.MappingValue) ||
++      startsFlowNode(kind)
+     ) {
+       productions.push(ParseFlowMappingComma)
+       productions.push(ParseFlowMappingValue)
+-      parseFlowKey(token)
++      parseFlowKey(kind)
+     } else getNextEventImpl()
+ 
+-  private def parseFlowKey(token: Token) =
++  private def parseFlowKey(kind: TokenKind) =
+     parseFlowNode(
+-      if (token.kind eq TokenKind.MappingKey) {
+-        in.popToken()
+-        in.peekTokenUnsafe()
+-      } else token
++      if (kind eq TokenKind.MappingKey) {
++        in.skipToken()
++        in.peekKind()
++      } else kind
+     )
+ 
+   // the value of an entry, which may be left out before a `,` or before the end of the collection
+-  private def parseFlowValue(token: Token, end: TokenKind) =
+-    if (token.kind eq TokenKind.MappingValue) {
+-      in.popToken()
+-      parseFlowNode(in.peekTokenUnsafe())
+-    } else if ((token.kind eq TokenKind.Comma) || (token.kind eq end))
+-      Event(new EventKind.Scalar(""), token.range)
+-    else throw ParseError.from(TokenKind.MappingValue, token)
+-
+-  private def parseFlowMappingComma(token: Token) = {
+-    if (token.kind eq TokenKind.Comma) {
+-      in.popToken()
++  private def parseFlowValue(kind: TokenKind, end: TokenKind) =
++    if (kind eq TokenKind.MappingValue) {
++      in.skipToken()
++      parseFlowNode(in.peekKind())
++    } else if ((kind eq TokenKind.Comma) || (kind eq end))
++      Event(new EventKind.Scalar(""), in.headRange)
++    else throw expected(TokenKind.MappingValue)
++
++  private def parseFlowMappingComma(kind: TokenKind) = {
++    if (kind eq TokenKind.Comma) {
++      in.skipToken()
+       productions.push(ParseFlowMappingEntryOpt)
+     }
+     getNextEventImpl()
+   }
+ 
+-  private def parseFlowSeqEnd(token: Token) =
+-    if (token.kind eq TokenKind.FlowSequenceEnd) {
+-      in.popToken()
+-      endCollection(EventKind.SequenceEnd, token)
+-    } else throw ParseError.from(TokenKind.FlowSequenceEnd, token)
++  private def parseFlowSeqEnd(kind: TokenKind) =
++    if (kind eq TokenKind.FlowSequenceEnd) {
++      endCollection(EventKind.SequenceEnd, takeRange())
++    } else throw expected(TokenKind.FlowSequenceEnd)
+ 
+   // An entry of a flow sequence: a node, or a single pair, which is a mapping of its own.
+-  private def parseFlowSeqEntryOpt(token: Token) =
+-    if ((token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.MappingValue)) {
++  private def parseFlowSeqEntryOpt(kind: TokenKind) =
++    if ((kind eq TokenKind.MappingKey) || (kind eq TokenKind.MappingValue)) {
+       productions.push(ParseFlowSeqComma)
+       productions.push(ParseFlowSeqPairEnd)
+       productions.push(ParseFlowSeqPairValue)
+       productions.push(ParseFlowSeqPairKey)
+-      openCollection(token)
+-      Event(new EventKind.MappingStart(flow = true), token.range)
+-    } else if (startsFlowNode(token)) {
++      openCollection(new EventKind.MappingStart(flow = true), in.headRange)
++    } else if (startsFlowNode(kind)) {
+       productions.push(ParseFlowSeqComma)
+-      parseFlowNode(token)
++      parseFlowNode(kind)
+     } else getNextEventImpl()
+ 
+-  private def parseFlowSeqComma(token: Token) = {
+-    if (token.kind eq TokenKind.Comma) {
+-      in.popToken()
++  private def parseFlowSeqComma(kind: TokenKind) = {
++    if (kind eq TokenKind.Comma) {
++      in.skipToken()
+       productions.push(ParseFlowSeqEntryOpt)
+     }
+     getNextEventImpl()
+@@ -440,77 +435,66 @@
+   private def withHeader(metadata: NodeEventMetadata, header: Int): NodeEventMetadata =
+     if (header == 0) metadata else metadata.withBlockHeader(header)
+ 
+-  private def parseFlowNode(token: Token) =
+-    parseNode(token, couldParseBlockCollection = false)
++  private def parseFlowNode(kind: TokenKind) =
++    parseNode(kind, couldParseBlockCollection = false)
+ 
+   private def parseNode(
+-      token: Token,
++      kind: TokenKind,
+       couldParseBlockCollection: Boolean = true,
+       indentlessSequence: Boolean = false
+-  ): Event = token.kind match {
++  ): Event = kind match {
+     case _: TokenKind.Anchor | _: TokenKind.Tag =>
+-      parseNodeWithProperties(token, couldParseBlockCollection, indentlessSequence)
++      parseNodeWithProperties(kind, couldParseBlockCollection, indentlessSequence)
+     case _ =>
+-      parseContent(token, NodeEventMetadata.empty, couldParseBlockCollection, indentlessSequence)
++      parseContent(kind, NodeEventMetadata.empty, couldParseBlockCollection, indentlessSequence)
+   }
+ 
+   // a node without its anchor and tag, which are in `metadata`
+   private def parseContent(
+-      nextToken: Token,
++      kind: TokenKind,
+       metadata: NodeEventMetadata,
+       couldParseBlockCollection: Boolean,
+       indentlessSequence: Boolean
+   ): Event =
+-    nextToken.kind match {
++    kind match {
+       case a: TokenKind.Alias =>
+-        checkBareAlias(metadata, nextToken)
+-        in.popToken()
+-        Event(new EventKind.Alias(new Anchor(a.value)), nextToken.range)
++        checkBareAlias(metadata)
++        Event(new EventKind.Alias(new Anchor(a.value)), takeRange())
+       case _: TokenKind.MappingStart.type if couldParseBlockCollection =>
+-        in.popToken()
+         productions.push(ParseMappingEnd)
+         productions.push(ParseMappingEntry)
+-        openCollection(nextToken)
+-        Event(new EventKind.MappingStart(metadata), nextToken.range)
++        openCollection(new EventKind.MappingStart(metadata), takeRange())
+       case _: TokenKind.SequenceStart.type if couldParseBlockCollection =>
+-        in.popToken()
+         productions.push(ParseSequenceEnd)
+         productions.push(ParseSequenceEntry)
+-        openCollection(nextToken)
+-        Event(new EventKind.SequenceStart(metadata), nextToken.range)
++        openCollection(new EventKind.SequenceStart(metadata), takeRange())
+       case _: TokenKind.SequenceValue.type if indentlessSequence =>
+         productions.push(ParseMappingSequenceEnd)
+         productions.push(ParseSequenceEntry)
+-        openCollection(nextToken)
+-        Event(new EventKind.SequenceStart(metadata), nextToken.range)
++        openCollection(new EventKind.SequenceStart(metadata), in.headRange)
+       case _: TokenKind.FlowMappingStart.type =>
+-        in.popToken()
+         productions.push(ParseFlowMappingEnd)
+         productions.push(ParseFlowMappingEntryOpt)
+-        openCollection(nextToken)
+-        Event(new EventKind.MappingStart(metadata, flow = true), nextToken.range)
++        openCollection(new EventKind.MappingStart(metadata, flow = true), takeRange())
+       case _: TokenKind.FlowSequenceStart.type =>
+-        in.popToken()
+         productions.push(ParseFlowSeqEnd)
+         productions.push(ParseFlowSeqEntryOpt)
+-        openCollection(nextToken)
+-        Event(new EventKind.SequenceStart(metadata, flow = true), nextToken.range)
++        openCollection(new EventKind.SequenceStart(metadata, flow = true), takeRange())
+       case s: TokenKind.Scalar =>
+-        in.popToken()
+         Event(
+           new EventKind.Scalar(s.value, s.scalarStyle, withHeader(metadata, s.blockHeader)),
+-          nextToken.range
++          takeRange()
+         )
+       case _ =>
+         // An empty node keeps whatever tag/anchor the input gave it; the composer
+         // resolves an untagged empty plain scalar to null.
+-        Event(new EventKind.Scalar("", ScalarStyle.Plain, metadata), nextToken.range)
++        Event(new EventKind.Scalar("", ScalarStyle.Plain, metadata), in.headRange)
+     }
+ 
+   // an alias stands for the anchored node: it cannot have properties of its own (YAML 1.2.2, 7.1)
+-  private def checkBareAlias(metadata: NodeEventMetadata, token: Token): Unit = {
+-    if (metadata.anchor.isDefined) throw ParseError.from("Alias cannot have an anchor", token)
+-    if (metadata.tag.isDefined) throw ParseError.from("Alias cannot have a tag", token)
++  private def checkBareAlias(metadata: NodeEventMetadata): Unit = {
++    if (metadata.anchor.isDefined) throw expected("Alias cannot have an anchor")
++    if (metadata.tag.isDefined) throw expected("Alias cannot have a tag")
+   }
+ 
+   // what a tag resolves to when it is a URI or a local tag
+@@ -519,31 +503,30 @@
+ 
+   // a node that starts with an anchor or a tag
+   private def parseNodeWithProperties(
+-      first: Token,
++      first: TokenKind,
+       couldParseBlockCollection: Boolean,
+       indentlessSequence: Boolean
+   ): Event = {
+-    var token    = first
++    var kind     = first
+     var metadata = NodeEventMetadata.empty
+     var more     = true
+-    while (more) token.kind match {
++    while (more) kind match {
+       case a: TokenKind.Anchor =>
+-        if (metadata.anchor.isDefined)
+-          throw ParseError.from("A node cannot have two anchors", token)
+-        in.popToken()
++        if (metadata.anchor.isDefined) throw expected("A node cannot have two anchors")
+         metadata = metadata.withAnchor(new Anchor(a.value))
+-        token = in.peekTokenUnsafe()
++        in.skipToken()
++        kind = in.peekKind()
+       case t: TokenKind.Tag =>
+-        if (metadata.tag.isDefined) throw ParseError.from("A node cannot have two tags", token)
+-        in.popToken()
+-        metadata = metadata.withTag(resolveTag(t.value, token))
+-        token = in.peekTokenUnsafe()
++        if (metadata.tag.isDefined) throw expected("A node cannot have two tags")
++        metadata = metadata.withTag(resolveTag(t.value))
++        in.skipToken()
++        kind = in.peekKind()
+       case _ => more = false
+     }
+-    parseContent(token, metadata, couldParseBlockCollection, indentlessSequence)
++    parseContent(kind, metadata, couldParseBlockCollection, indentlessSequence)
+   }
+ 
+-  private def resolveTag(tag: TagValue, token: Token): Tag = tag match {
++  private def resolveTag(tag: TagValue): Tag = tag match {
+     // resolved by the composer; the events keep it, as test.event does
+     case _: TagValue.NonSpecific.type => ParserImpl.nonSpecificTag
+     case v: TagValue.Verbatim         => toTag(v.value)
+@@ -551,37 +534,37 @@
+       val handleKey = s.handle.value
+       directives.get(handleKey) match {
+         case Some(prefix) => toTag(prefix.concat(s.rest))
+-        case _            => throw ParseError.NoRegisteredTagDirective(handleKey, token)
++        case _ => throw ParseError.NoRegisteredTagDirective(handleKey, in.peekTokenUnsafe())
+       }
+   }
+ 
+   private def getNextEventImpl(): Event = {
+-    val token = in.peekTokenUnsafe()
++    val kind = in.peekKind()
+     (productions.pop(): @switch) match {
+-      case ParseStreamStart         => parseStreamStart(token)
+-      case ParseStreamEnd           => parseStreamEnd(token)
+-      case ParseDocumentStart       => parseDocumentStart(token)
+-      case ParseDocumentEnd         => parseDocumentEnd(token)
+-      case ParseDocumentStartOpt    => parseDocumentStartOpt(token)
+-      case ParseNode                => parseNode(token)
+-      case ParseMappingEnd          => parseMappingEnd(token)
+-      case ParseMappingEntry        => parseMappingEntry(token)
+-      case ParseMappingValue        => parseMappingValue(token)
+-      case ParseMappingSequenceEnd  => parseMappingSequenceEnd(token)
+-      case ParseMappingEntryOpt     => parseMappingEntryOpt(token)
+-      case ParseSequenceEnd         => parseSequenceEnd(token)
+-      case ParseSequenceEntry       => parseSequenceEntry(token)
+-      case ParseSequenceEntryOpt    => parseSequenceEntryOpt(token)
+-      case ParseFlowMappingEnd      => parseFlowMappingEnd(token)
+-      case ParseFlowMappingEntryOpt => parseFlowMappingEntryOpt(token)
+-      case ParseFlowMappingComma    => parseFlowMappingComma(token)
+-      case ParseFlowMappingValue    => parseFlowValue(token, TokenKind.FlowMappingEnd)
+-      case ParseFlowSeqEnd          => parseFlowSeqEnd(token)
+-      case ParseFlowSeqEntryOpt     => parseFlowSeqEntryOpt(token)
+-      case ParseFlowSeqComma        => parseFlowSeqComma(token)
+-      case ParseFlowSeqPairKey      => parseFlowKey(token)
+-      case ParseFlowSeqPairValue    => parseFlowValue(token, TokenKind.FlowSequenceEnd)
+-      case ParseFlowSeqPairEnd      => endCollection(EventKind.MappingEnd, token)
++      case ParseStreamStart         => parseStreamStart()
++      case ParseStreamEnd           => parseStreamEnd(kind)
++      case ParseDocumentStart       => parseDocumentStart(kind)
++      case ParseDocumentEnd         => parseDocumentEnd(kind)
++      case ParseDocumentStartOpt    => parseDocumentStartOpt(kind)
++      case ParseNode                => parseNode(kind)
++      case ParseMappingEnd          => parseMappingEnd(kind)
++      case ParseMappingEntry        => parseMappingEntry(kind)
++      case ParseMappingValue        => parseMappingValue(kind)
++      case ParseMappingSequenceEnd  => parseMappingSequenceEnd()
++      case ParseMappingEntryOpt     => parseMappingEntryOpt(kind)
++      case ParseSequenceEnd         => parseSequenceEnd(kind)
++      case ParseSequenceEntry       => parseSequenceEntry(kind)
++      case ParseSequenceEntryOpt    => parseSequenceEntryOpt(kind)
++      case ParseFlowMappingEnd      => parseFlowMappingEnd(kind)
++      case ParseFlowMappingEntryOpt => parseFlowMappingEntryOpt(kind)
++      case ParseFlowMappingComma    => parseFlowMappingComma(kind)
++      case ParseFlowMappingValue    => parseFlowValue(kind, TokenKind.FlowMappingEnd)
++      case ParseFlowSeqEnd          => parseFlowSeqEnd(kind)
++      case ParseFlowSeqEntryOpt     => parseFlowSeqEntryOpt(kind)
++      case ParseFlowSeqComma        => parseFlowSeqComma(kind)
++      case ParseFlowSeqPairKey      => parseFlowKey(kind)
++      case ParseFlowSeqPairValue    => parseFlowValue(kind, TokenKind.FlowSequenceEnd)
++      case ParseFlowSeqPairEnd      => endCollection(EventKind.MappingEnd, in.headRange)
+     }
+   }
+ }
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/TokenizerContext.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/TokenizerContext.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/TokenizerContext.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/TokenizerContext.scala
+@@ -2,13 +2,13 @@
+ 
+ import org.virtuslab.yaml.Range
+ import org.virtuslab.yaml.ScannerError
+-import org.virtuslab.yaml.internal.load.reader.token.Token
++import org.virtuslab.yaml.internal.load.reader.token.TokenKind
+ import org.virtuslab.yaml.internal.load.reader.token.TokenKind._
+ 
+ private[reader] final class TokenizerContext(reader: Reader) {
+ 
+   /** Tokens scanned and not yet handed to the parser. */
+-  val tokens = new TokenQueue
++  val tokens = new TokenQueue(reader)
+ 
+   /** How many tokens were handed to the parser: `tokensParsed + i` numbers `tokens(i)`. */
+   var tokensParsed = 0
+@@ -143,6 +143,8 @@
+ 
+   /** Range (without an end) of the first token of the last candidate at the current level. */
+   def simpleKeyStart: Range = startOfKey(keyLevel)
++  def simpleKeyOffset: Int  = keyOffset(keyLevel)
++  def simpleKeyLine: Int    = keyLine(keyLevel)
+   def simpleKeyColumn: Int  = keyColumn(keyLevel)
+ 
+   /** Position in `tokens` of the first token of the candidate at the current level. */
+@@ -191,11 +193,16 @@
+       keyLevel -= 1
+     }
+ 
+-  def checkIndents(current: Int): List[Token] =
+-    if (current < indent) {
++  /** Closes the block collections that are indented more than `current`. */
++  def closeBlocks(current: Int): Unit =
++    while (current < indent) {
+       removeLastIndent()
+-      new Token(BlockEnd, reader.range) :: checkIndents(current)
+-    } else Nil
++      append(BlockEnd)
++    }
++
++  /** Appends a token at the cursor. */
++  def append(kind: TokenKind): Unit =
++    tokens.append(kind, reader.offset, reader.line, reader.column)
+ 
+   def enterFlowSequence: Unit = {
+     flowSequenceLevel += 1
+@@ -228,13 +235,10 @@
+ 
+   def isInBlockCollection: Boolean = !isInFlowCollection
+ 
+-  def parseDocumentStart(indent: Int): List[Token] = {
+-    clearSimpleKeys()
+-    checkIndents(-1) :+ new Token(DocumentStart, reader.range)
+-  }
+-
+-  def parseDocumentEnd(): List[Token] = {
++  /** Appends a `---` or `...`, which ends every block collection. */
++  def appendDocumentMarker(kind: TokenKind): Unit = {
+     clearSimpleKeys()
+-    checkIndents(-1) :+ new Token(DocumentEnd, reader.range)
++    closeBlocks(-1)
++    append(kind)
+   }
+ }
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+@@ -1,6 +1,6 @@
+ package org.virtuslab.yaml.internal.load.reader
+ 
+-import scala.annotation.{switch, tailrec}
++import scala.annotation.switch
+ import org.virtuslab.yaml.Range
+ import org.virtuslab.yaml.ScannerError
+ import org.virtuslab.yaml.YamlError
+@@ -25,6 +25,15 @@
+   def peekTokenUnsafe(): Token
+   def popToken(): Token
+ 
++  /** The kind of the next token; throws a ScannerError. */
++  private[yaml] def peekKind(): TokenKind
++
++  /** The range of the next token, which `peekKind` must have returned. */
++  private[yaml] def headRange: Range
++
++  /** Takes the next token, which `peekKind` must have returned. */
++  private[yaml] def skipToken(): Unit
++
+   /**
+    * The comments and blank lines the scanner has passed that are located before `offset`, in
+    * source order, removed from the queue. Always empty unless the tokenizer keeps comments.
+@@ -115,7 +124,7 @@
+ 
+   // the head of the queue once it may be handed out, until it is popped: the parser looks at a
+   // token several times
+-  private var ready: Token = null
++  private var ready: TokenKind = null
+ 
+   override def peekToken(): Either[YamlError, Token] =
+     try new Right(peekTokenUnsafe())
+@@ -124,15 +133,28 @@
+     }
+ 
+   override def peekTokenUnsafe(): Token = {
++    val kind = peekKind()
++    new Token(kind, headRange)
++  }
++
++  private[yaml] override def peekKind(): TokenKind = {
+     if (ready eq null) {
+       val tokens = ctx.tokens
+-      while (ctx.needMoreTokens()) appendNextTokens(tokens)
++      while (ctx.needMoreTokens()) appendNextTokens()
+       ready = tokens.head
+     }
+     ready
+   }
+ 
++  private[yaml] override def headRange: Range = ctx.tokens.headRange
++
+   override def popToken(): Token = {
++    val token = peekTokenUnsafe()
++    skipToken()
++    token
++  }
++
++  private[yaml] override def skipToken(): Unit = {
+     ready = null
+     ctx.tokensParsed += 1
+     ctx.tokens.removeHead()
+@@ -143,26 +165,25 @@
+    * key is allowed here the token becomes the candidate, and no other token can until a `:` or a
+    * new line. The range of the token starts where the token began.
+    */
+-  private def appendKeyToken(queue: TokenQueue, token: Token): Unit = {
++  private def appendKeyToken(kind: TokenKind, range: Range): Unit = {
+     if (ctx.allowSimpleKey) {
+-      val start = token.range
+-      ctx.saveSimpleKey(start.startOffset, start.startLine, start.startColumn)
++      ctx.saveSimpleKey(range.startOffset, range.startLine, range.startColumn)
+     }
+     ctx.allowSimpleKey = false
+-    queue.append(token)
++    ctx.tokens.append(kind, range)
+   }
+ 
+-  private def appendNextTokens(queue: TokenQueue): Unit = {
+-    scanTokens(queue)
+-    if (comments && queue.nonEmpty) noteNodeEnd(queue.last)
++  private def appendNextTokens(): Unit = {
++    scanTokens()
++    if (comments && ctx.tokens.nonEmpty) noteNodeEnd(ctx.tokens.last)
+   }
+ 
+   // the line on which the last scalar, alias or flow collection ended (comments on only): a
+   // comment on that line, after it, is an inline comment of that node
+   private var lastNodeEndLine = -1
+ 
+-  private def noteNodeEnd(token: Token): Unit =
+-    token.kind match {
++  private def noteNodeEnd(kind: TokenKind): Unit =
++    kind match {
+       case _: Scalar | _: Alias | FlowSequenceEnd | FlowMappingEnd =>
+         // a scalar that went on to the next line has consumed its line break: not part of it
+         var l = in.line
+@@ -176,45 +197,44 @@
+       case _ =>
+     }
+ 
+-  private def scanTokens(queue: TokenQueue): Unit = {
++  private def scanTokens(): Unit = {
+     skipUntilNextToken()
+     ctx.dropStaleSimpleKeys()
+-    val closedBlockTokens = ctx.checkIndents(in.column)
+-    if (closedBlockTokens ne Nil) queue.appendAll(closedBlockTokens)
++    ctx.closeBlocks(in.column)
+     (in.peek(): @switch) match {
+       case '[' =>
+         if (ctx.allowSimpleKey) ctx.saveSimpleKey(in.offset, in.line, in.column)
+         in.skipCharacter()
+         ctx.enterFlowSequence
+         ctx.allowKeys()
+-        queue.append(new Token(FlowSequenceStart, in.range))
++        ctx.append(FlowSequenceStart)
+       case ']' =>
+         in.skipCharacter()
+         ctx.removeSimpleKey()
+         ctx.leaveFlowSequence
+         ctx.allowSimpleKey = false
+-        queue.append(new Token(FlowSequenceEnd, in.range))
++        ctx.append(FlowSequenceEnd)
+         ctx.jsonLikeTokens = ctx.tokensScanned
+       case '{' =>
+         if (ctx.allowSimpleKey) ctx.saveSimpleKey(in.offset, in.line, in.column)
+         in.skipCharacter()
+         ctx.enterFlowMapping
+         ctx.allowKeys()
+-        queue.append(new Token(FlowMappingStart, in.range))
++        ctx.append(FlowMappingStart)
+       case '}' =>
+         in.skipCharacter()
+         ctx.removeSimpleKey()
+         ctx.leaveFlowMapping
+         ctx.allowSimpleKey = false
+-        queue.append(new Token(FlowMappingEnd, in.range))
++        ctx.append(FlowMappingEnd)
+         ctx.jsonLikeTokens = ctx.tokensScanned
+       case '&' =>
+-        val anchorToken = parseAnchorToken(false)
+-        appendKeyToken(queue, anchorToken)
++        val range = in.range
++        appendKeyToken(new Anchor(scanAnchorName()), range)
+       case '!' =>
+         val range = in.range
+         val tag   = new Tag(scanTag())
+-        appendKeyToken(queue, new Token(tag, range))
++        appendKeyToken(tag, range)
+       case '%' =>
+         val range = in.range
+         // a directive is a line of its own, before a document (YAML 1.2.2, 6.8)
+@@ -225,7 +245,7 @@
+         in.peek() match {
+           case 'Y' if in.peekN(4) == "YAML" && !Chars.isNsChar(in.peek(4)) =>
+             in.skipN(4)
+-            queue.append(new Token(scanYamlDirective(), range))
++            ctx.tokens.append(scanYamlDirective(), range)
+           case 'T' if in.peekN(3) == "TAG" && !Chars.isNsChar(in.peek(3)) =>
+             in.skipN(3)
+ 
+@@ -274,36 +294,32 @@
+             if (in.peek() != '!') {
+               throw ScannerError.from(in.range, "Tag handle in TAG directive should start with '!'")
+             }
+-            queue.append(
+-              new Token(new TokenKind.TagDirective(parseTagHandle(), parseTagPrefix()), range)
+-            )
++            ctx.tokens.append(new TokenKind.TagDirective(parseTagHandle(), parseTagPrefix()), range)
+           case c if Chars.isNsChar(c) =>
+             // reserved directive: ignored (a processor should warn)
+             val name = new java.lang.StringBuilder
+             while (Chars.isNsChar(in.peek())) name.append(in.read())
+-            queue.append(
+-              new Token(new TokenKind.Directive(name.toString, scanDirectiveRest()), range)
+-            )
++            ctx.tokens.append(new TokenKind.Directive(name.toString, scanDirectiveRest()), range)
+           case _ => throw ScannerError.from(in.range, "A directive needs a name after '%'")
+         }
+-      case '"'  => appendQuotedScalar(queue, ScalarStyle.DoubleQuoted)
+-      case '\'' => appendQuotedScalar(queue, ScalarStyle.SingleQuoted)
+-      case '|'  => queue.append(scanBlockScalar(folded = false))
+-      case '>'  => queue.append(scanBlockScalar(folded = true))
++      case '"'  => appendQuotedScalar(ScalarStyle.DoubleQuoted)
++      case '\'' => appendQuotedScalar(ScalarStyle.SingleQuoted)
++      case '|'  => scanBlockScalar(folded = false)
++      case '>'  => scanBlockScalar(folded = true)
+       case '*' =>
+-        val aliasToken = parseAnchorToken(true)
+-        appendKeyToken(queue, aliasToken)
++        val range = in.range
++        appendKeyToken(new Alias(scanAnchorName()), range)
+       case ',' =>
+         in.skipCharacter()
+         ctx.removeSimpleKey()
+         ctx.inExplicitFlowKey = false
+         ctx.allowKeys()
+-        queue.append(new Token(Comma, in.range))
++        ctx.append(Comma)
+       case EOF =>
+         ctx.clearSimpleKeys()
+         ctx.allowSimpleKey = false
+-        queue.appendAll(ctx.checkIndents(-1))
+-        queue.append(new Token(StreamEnd, in.range))
++        ctx.closeBlocks(-1)
++        ctx.append(StreamEnd)
+       case c =>
+         if (c == ':' && isValueIndicator) {
+           val explicitValue = !ctx.hasSimpleKey && ctx.isInBlockCollection
+@@ -313,30 +329,35 @@
+             if (!ctx.allowSimpleKey) {
+               throw ScannerError.from(in.range, "Not found expected key for value")
+             }
+-            openBlockMapping(queue)
++            openBlockMapping()
+           }
+           in.skipCharacter() // skip
+-          val mappingValueToken = new Token(MappingValue, in.range)
++          // where both the value token and the key token are, which goes in front of the key
++          val offset = in.offset
++          val line   = in.line
++          val column = in.column
+           if (explicitValue) allowCompactCollection()
+-          else if (ctx.hasSimpleKey) {
+-            val index  = ctx.simpleKeyIndex
+-            val column = ctx.simpleKeyColumn
+-            ctx.takeSimpleKey()
+-            queue.insert(index, new Token(MappingKey, in.range))
+-            if (ctx.isInBlockCollection && ctx.indent < column) {
+-              val keyStart = ctx.simpleKeyStart
+-              if (keyStart.startLine == documentStartLine) {
+-                throw ScannerError.from(
+-                  "Block mapping is not allowed on the document start line",
+-                  mappingValueToken
+-                )
++          else {
++            if (ctx.hasSimpleKey) {
++              val index = ctx.simpleKeyIndex
++              ctx.takeSimpleKey()
++              ctx.tokens.insert(index, MappingKey, offset, line, column)
++              val keyColumn = ctx.simpleKeyColumn
++              if (ctx.isInBlockCollection && ctx.indent < keyColumn) {
++                val keyLine = ctx.simpleKeyLine
++                if (keyLine == documentStartLine) {
++                  throw ScannerError.from(
++                    "Block mapping is not allowed on the document start line",
++                    new Token(MappingValue, in.range)
++                  )
++                }
++                ctx.addIndent(keyColumn)
++                ctx.tokens.insert(index, MappingStart, ctx.simpleKeyOffset, keyLine, keyColumn)
+               }
+-              ctx.addIndent(column)
+-              queue.insert(index, new Token(MappingStart, keyStart))
+-            }
+-          } else ctx.inExplicitFlowKey = false // the value of a `?` key, or of an empty one
+-          if (!explicitValue) ctx.allowSimpleKey = false
+-          queue.append(mappingValueToken)
++            } else ctx.inExplicitFlowKey = false // the value of a `?` key, or of an empty one
++            ctx.allowSimpleKey = false
++          }
++          ctx.tokens.append(MappingValue, offset, line, column)
+         } else if (c == '?' && in.isNextBlankOrEnd) {
+           val explicitInExplicit = ctx.isInFlowCollection && ctx.inExplicitFlowKey
+           if (!ctx.allowSimpleKey || explicitInExplicit) {
+@@ -346,12 +367,12 @@
+             // the entry is `? key : value`, so what follows is the key and not a pair of its own
+             ctx.removeSimpleKey()
+             ctx.inExplicitFlowKey = true
+-            queue.append(new Token(MappingKey, in.range))
++            ctx.append(MappingKey)
+             in.skipCharacter()
+             ctx.allowSimpleKey = false
+           } else {
+-            openBlockMapping(queue)
+-            queue.append(new Token(MappingKey, in.range))
++            openBlockMapping()
++            ctx.append(MappingKey)
+             in.skipCharacter()
+             allowCompactCollection()
+           }
+@@ -364,7 +385,7 @@
+         } else if (c == '-' && in.column == 0 && isDocumentStart) {
+           documentStartLine = in.line
+           in.skipN(if (in.peek(3) == EOF) 3 else 4)
+-          queue.appendAll(ctx.parseDocumentStart(in.column))
++          ctx.appendDocumentMarker(DocumentStart)
+         } else if (
+           c == '-' && ctx.isInFlowCollection &&
+           (in.isNextBlankOrEnd || Chars.isFlowIndicator(in.peek(1)))
+@@ -375,16 +396,15 @@
+           // when last indent is lesser than current one, it means that this is start of the sequence
+           if (ctx.isInBlockCollection && ctx.indent < in.column) {
+             ctx.addIndent(in.column)
+-            queue.append(new Token(SequenceStart, in.range))
++            ctx.append(SequenceStart)
+           }
+           if (ctx.isInBlockCollection && !ctx.allowSimpleKey) {
+             throw ScannerError.from(in.range, "cannot start sequence")
+           }
+-          val dash = in.range
++          ctx.append(SequenceValue)
+           in.skipCharacter() // skip '-'
+           checkNoTabBeforeNestedSequence()
+           ctx.allowKeys() // `- a: b` starts a mapping on the same line
+-          queue.append(new Token(SequenceValue, dash))
+         } else if (c == '.' && in.column == 0 && isDocumentEnd) {
+           in.skipN(3)
+           var next = in.peek()
+@@ -395,7 +415,7 @@
+           if (next != '#' && next != EOF && !in.isNewline) {
+             throw ScannerError.from(in.range, "Content is not allowed after document end marker")
+           }
+-          queue.appendAll(ctx.parseDocumentEnd())
++          ctx.appendDocumentMarker(DocumentEnd)
+         } else if (c == '@' || c == '`') {
+           // reserved indicators: they cannot start a plain scalar (YAML 1.2.2, 5.3)
+           throw ScannerError.from(in.range, s"'${c.toChar}' is reserved and cannot start a node")
+@@ -403,28 +423,21 @@
+           val offset = in.offset
+           val line   = in.line
+           val column = in.column
+-          val scalarToken =
+-            new Token(
+-              Scalar(scanPlainScalar(), ScalarStyle.Plain),
+-              in.rangeFrom(offset, line, column)
+-            )
+-          appendKeyToken(queue, scalarToken)
++          val scalar = Scalar(scanPlainScalar(), ScalarStyle.Plain)
++          appendKeyToken(scalar, in.rangeFrom(offset, line, column))
+           // a scalar that ended on a later line has consumed the line break
+           if (in.line != line) ctx.allowKeys()
+         }
+     }
+   }
+ 
+-  private def appendQuotedScalar(queue: TokenQueue, style: ScalarStyle): Unit = {
++  private def appendQuotedScalar(style: ScalarStyle): Unit = {
+     val offset = in.offset
+     val line   = in.line
+     val column = in.column
+     in.skipCharacter() // skip the opening quote
+     val value = if (style eq ScalarStyle.DoubleQuoted) scanDoubleQuoted() else scanSingleQuoted()
+-    appendKeyToken(
+-      queue,
+-      new Token(Scalar(value, style), in.rangeFrom(offset, line, column))
+-    )
++    appendKeyToken(Scalar(value, style), in.rangeFrom(offset, line, column))
+     ctx.jsonLikeTokens = ctx.tokensScanned
+   }
+ 
+@@ -637,7 +650,7 @@
+     }
+ 
+   /** The cursor is on a `?` or a `:` that starts an entry: a deeper one starts a block mapping. */
+-  private def openBlockMapping(queue: TokenQueue): Unit =
++  private def openBlockMapping(): Unit =
+     if (ctx.indent < in.column) {
+       if (in.line == documentStartLine) {
+         throw ScannerError.from(
+@@ -646,7 +659,7 @@
+         )
+       }
+       ctx.addIndent(in.column)
+-      queue.append(new Token(MappingStart, in.range))
++      ctx.append(MappingStart)
+     }
+ 
+   /**
+@@ -764,29 +777,12 @@
+     }
+   }
+ 
+-  private def parseAnchorToken(isAlias: Boolean): Token = {
+-    val sb = new java.lang.StringBuilder
+-
+-    @tailrec
+-    def readAnchorName(): String = {
+-      val c = in.peek()
+-      if (c == EOF) sb.toString
+-      else if (Chars.isNsAnchorChar(c)) {
+-        sb.append(in.read())
+-        readAnchorName()
+-      } else sb.toString
+-    }
+-
+-    val range = in.range
++  // the name of an anchor or an alias; the cursor is on the `&` or the `*`
++  private def scanAnchorName(): String = {
+     in.skipCharacter()
+-    val name = readAnchorName()
+-    new Token(
+-      {
+-        if (isAlias) new Alias(name)
+-        else new Anchor(name)
+-      },
+-      range
+-    )
++    val sb = new java.lang.StringBuilder
++    while (Chars.isNsAnchorChar(in.peek())) sb.append(in.read())
++    sb.toString
+   }
+ 
+   /**
+@@ -944,7 +940,7 @@
+    * line indented less than that, or a document marker, ends the scalar; empty lines before the
+    * end are subject to chomping only.
+    */
+-  private def scanBlockScalar(folded: Boolean): Token = {
++  private def scanBlockScalar(folded: Boolean): Unit = {
+     val range = in.range
+     in.skipCharacter() // skip | or >
+     var indentation       = parseIndentationIndicator()
+@@ -1057,7 +1053,7 @@
+       case Strip => 1
+       case Keep  => 2
+     }) * 10 + indentation.getOrElse(0)
+-    new Token(
++    ctx.tokens.append(
+       Scalar(sb.toString, if (folded) ScalarStyle.Folded else ScalarStyle.Literal, header),
+       range
+     )
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/TokenQueue.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/TokenQueue.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/TokenQueue.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/TokenQueue.scala
+@@ -1,72 +1,107 @@
+ package org.virtuslab.yaml.internal.load.reader
+ 
+-import org.virtuslab.yaml.internal.load.reader.token.Token
++import org.virtuslab.yaml.Range
++import org.virtuslab.yaml.internal.load.reader.token.TokenKind
+ 
+ /**
+  * The tokens scanned and not yet handed to the parser. It holds one to three of them nearly all
+  * the time, more only while a flow collection can still turn out to be a key, so the tokens are
+- * kept next to each other in an array and moved to its front when they reach its end.
++ * kept next to each other in arrays and moved to the front when they reach the end.
++ *
++ * A token is its kind and either its range, or only the position of it: the parser does not need
++ * the range of an indicator unless something is wrong with it, so that one is made on demand.
+  */
+-private[yaml] final class TokenQueue {
+-  private[this] var items = new Array[Token](16)
+-  private[this] var from  = 0
+-  private[this] var until = 0
++private[yaml] final class TokenQueue(reader: Reader) {
++  private[this] var kinds     = new Array[TokenKind](16)
++  private[this] var ranges    = new Array[Range](16)   // null: made from the position
++  private[this] var positions = new Array[Int](16 * 3) // offset, line, column
++  private[this] var from      = 0
++  private[this] var until     = 0
+ 
+   def length: Int       = until - from
+   def isEmpty: Boolean  = until == from
+   def nonEmpty: Boolean = until != from
+ 
+-  /** The first token; the queue must not be empty. */
+-  def head: Token = items(from)
++  /** The kind of the first token; the queue must not be empty. */
++  def head: TokenKind = kinds(from)
+ 
+-  /** The last token; the queue must not be empty. */
+-  def last: Token = items(until - 1)
++  /** The range of the first token; the queue must not be empty. */
++  def headRange: Range = {
++    val range = ranges(from)
++    if (range ne null) range
++    else {
++      val p = from * 3
++      reader.rangeAt(positions(p), positions(p + 1), positions(p + 2))
++    }
++  }
++
++  /** The kind of the last token; the queue must not be empty. */
++  def last: TokenKind = kinds(until - 1)
+ 
+-  def append(token: Token): Unit = {
+-    if (until == items.length) makeRoom()
+-    items(until) = token
++  def append(kind: TokenKind, range: Range): Unit = {
++    if (until == kinds.length) makeRoom()
++    kinds(until) = kind
++    ranges(until) = range
+     until += 1
+   }
+ 
+-  def appendAll(tokens: List[Token]): Unit = {
+-    var rest = tokens
+-    while (rest ne Nil) {
+-      append(rest.head)
+-      rest = rest.tail
+-    }
++  /** Appends a token with the range (without an end) that starts at the given position. */
++  def append(kind: TokenKind, offset: Int, line: Int, column: Int): Unit = {
++    append(kind, null)
++    setPosition(until - 1, offset, line, column)
+   }
+ 
+   /** Puts a token in front of the one at `index`. */
+-  def insert(index: Int, token: Token): Unit = {
+-    if (until == items.length) makeRoom()
++  def insert(index: Int, kind: TokenKind, offset: Int, line: Int, column: Int): Unit = {
++    if (until == kinds.length) makeRoom()
+     val at = from + index
+     var i  = until
+     while (i > at) {
+-      items(i) = items(i - 1)
++      kinds(i) = kinds(i - 1)
++      ranges(i) = ranges(i - 1)
++      val p = i * 3
++      positions(p) = positions(p - 3)
++      positions(p + 1) = positions(p - 2)
++      positions(p + 2) = positions(p - 1)
+       i -= 1
+     }
+-    items(at) = token
++    kinds(at) = kind
++    ranges(at) = null
++    setPosition(at, offset, line, column)
+     until += 1
+   }
+ 
+-  /** Takes the first token out; the queue must not be empty. */
+-  def removeHead(): Token = {
+-    val token = items(from)
+-    items(from) = null
++  /** Drops the first token; the queue must not be empty. */
++  def removeHead(): Unit = {
++    kinds(from) = null
++    ranges(from) = null
+     from += 1
+     if (from == until) {
+       from = 0
+       until = 0
+     }
+-    token
++  }
++
++  private def setPosition(i: Int, offset: Int, line: Int, column: Int): Unit = {
++    val p = i * 3
++    positions(p) = offset
++    positions(p + 1) = line
++    positions(p + 2) = column
+   }
+ 
+   private def makeRoom(): Unit = {
+-    val n      = until - from
+-    val target = if (n > items.length / 2) new Array[Token](items.length * 2) else items
+-    System.arraycopy(items, from, target, 0, n)
+-    if (target eq items) java.util.Arrays.fill(items.asInstanceOf[Array[AnyRef]], n, until, null)
+-    items = target
++    val n = until - from
++    // copies in any case: this is rare, and leaves no old references behind
++    val capacity     = if (n > kinds.length / 2) kinds.length * 2 else kinds.length
++    val newKinds     = new Array[TokenKind](capacity)
++    val newRanges    = new Array[Range](capacity)
++    val newPositions = new Array[Int](capacity * 3)
++    System.arraycopy(kinds, from, newKinds, 0, n)
++    System.arraycopy(ranges, from, newRanges, 0, n)
++    System.arraycopy(positions, from * 3, newPositions, 0, n * 3)
++    kinds = newKinds
++    ranges = newRanges
++    positions = newPositions
+     from = 0
+     until = n
+   }
+diff --git a/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/TokenQueueSuite.scala b/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/TokenQueueSuite.scala
+--- a/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/TokenQueueSuite.scala
++++ b/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/TokenQueueSuite.scala
+@@ -3,49 +3,54 @@
+ import scala.collection.mutable
+ import scala.util.Random
+ 
+-import org.virtuslab.yaml.Position
+ import org.virtuslab.yaml.Range
++import org.virtuslab.yaml.internal.load.reader.StringReader
+ import org.virtuslab.yaml.internal.load.reader.TokenQueue
+-import org.virtuslab.yaml.internal.load.reader.token.Token
+ import org.virtuslab.yaml.internal.load.reader.token.TokenKind
+ 
+ class TokenQueueSuite extends munit.FunSuite {
+ 
+-  private def token(n: Int): Token =
+-    new Token(TokenKind.Comma, new Range(Position(n, 0, n), Vector.empty))
++  private val reader = new StringReader("")
+ 
+   test("agrees with a buffer on random operations") {
+     val random = new Random(42)
+     (1 to 50).foreach { round =>
+-      val queue = new TokenQueue
+-      val model = mutable.ArrayBuffer.empty[Token]
++      val queue = new TokenQueue(reader)
++      val model = mutable.ArrayBuffer.empty[(TokenKind, Range)]
++      def checkHead(): Unit = if (model.nonEmpty) {
++        assert(queue.head eq model.head._1)
++        assert(queue.last eq model.last._1)
++        assertEquals(queue.headRange, model.head._2)
++      }
+       // later rounds let the queue grow more before it shrinks
+       (1 to 500).foreach { n =>
++        val kind  = new TokenKind.Anchor(n.toString)
++        val range = reader.rangeAt(n, 2 * n, 3 * n)
+         random.nextInt(4 + round / 10) match {
+-          case 0 | 1 if model.nonEmpty => assert(queue.removeHead() eq model.remove(0))
++          case 0 | 1 if model.nonEmpty =>
++            queue.removeHead()
++            model.remove(0)
+           case 2 =>
+-            val at    = random.nextInt(model.length + 1)
+-            val added = token(n)
+-            queue.insert(at, added)
+-            model.insert(at, added)
++            val at = random.nextInt(model.length + 1)
++            queue.insert(at, kind, n, 2 * n, 3 * n)
++            model.insert(at, (kind, range))
+           case 3 =>
+-            val added = List(token(n), token(n + 1000))
+-            queue.appendAll(added)
+-            model ++= added
++            queue.append(kind, n, 2 * n, 3 * n)
++            model += ((kind, range))
+           case _ =>
+-            val added = token(n)
+-            queue.append(added)
+-            model += added
++            queue.append(kind, range)
++            model += ((kind, range))
+         }
+         assertEquals(queue.length, model.length)
+         assertEquals(queue.isEmpty, model.isEmpty)
+         assertEquals(queue.nonEmpty, model.nonEmpty)
+-        if (model.nonEmpty) {
+-          assert(queue.head eq model.head)
+-          assert(queue.last eq model.last)
+-        }
++        checkHead()
++      }
++      while (model.nonEmpty) {
++        queue.removeHead()
++        model.remove(0)
++        checkHead()
+       }
+-      while (model.nonEmpty) assert(queue.removeHead() eq model.remove(0))
+       assert(queue.isEmpty)
+     }
+   }

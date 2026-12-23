@@ -1,0 +1,151 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/ScalarCache.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/ScalarCache.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/ScalarCache.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/ScalarCache.scala
+@@ -0,0 +1,51 @@
++package org.virtuslab.yaml.internal.load.reader
++
++import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
++import org.virtuslab.yaml.internal.load.reader.token.TokenKind
++
++/**
++ * The plain scalars of an input. The keys of a document mostly repeat, and so do short values such
++ * as `true`: the token of a short scalar is kept, in the one slot that its text selects, and the
++ * next scalar with the same text gets it again.
++ *
++ * A small input has little to gain and would pay for the table, so it does without.
++ */
++private[reader] final class ScalarCache(input: String) {
++  import ScalarCache._
++
++  private val slots: Array[TokenKind.Scalar] =
++    if (input.length < SmallestInput) null else new Array[TokenKind.Scalar](Slots)
++
++  /** The token of the plain scalar from `from` until `until` in the input. */
++  def plain(from: Int, until: Int): TokenKind.Scalar = {
++    val length = until - from
++    if ((slots eq null) || length == 0 || length > LongestScalar) create(from, until)
++    else {
++      val slot   = slotOf(from, length)
++      val cached = slots(slot)
++      if ((cached ne null) && cached.value.length == length && input.startsWith(cached.value, from))
++        cached
++      else {
++        val scalar = create(from, until)
++        slots(slot) = scalar
++        scalar
++      }
++    }
++  }
++
++  private def create(from: Int, until: Int): TokenKind.Scalar =
++    TokenKind.Scalar(input.substring(from, until), ScalarStyle.Plain)
++
++  // from the length and three characters: the scalar is compared anyway
++  private def slotOf(from: Int, length: Int): Int = {
++    val h = ((length * 31 + input.charAt(from)) * 31 + input.charAt(from + (length >> 1))) * 31 +
++      input.charAt(from + length - 1)
++    (h ^ (h >>> 8)) & (Slots - 1)
++  }
++}
++
++private[reader] object ScalarCache {
++  private final val Slots         = 256 // a power of two
++  private final val LongestScalar = 32
++  private final val SmallestInput = 4096
++}
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+@@ -49,8 +49,9 @@
+ }
+ 
+ private final class StringTokenizer(str: String, comments: Boolean) extends Tokenizer {
+-  private val in  = new StringReader(str)
+-  private val ctx = new TokenizerContext(in)
++  private val in           = new StringReader(str)
++  private val ctx          = new TokenizerContext(in)
++  private val plainScalars = new ScalarCache(str)
+ 
+   // the comments and blank lines skipped so far (comments on only), in source order
+   private val recorded = new java.util.ArrayDeque[CommentRecord]
+@@ -418,7 +419,7 @@
+           val offset = in.offset
+           val line   = in.line
+           val column = in.column
+-          val scalar = Scalar(scanPlainScalar(), ScalarStyle.Plain)
++          val scalar = scanPlainScalar()
+           val range  = in.rangeFrom(offset, line, column)
+           // in a block collection the scalar stops at a `:` only when that is the value indicator
+           if (
+@@ -585,18 +586,18 @@
+    * had to be passed over to see whether it goes on. Most scalars are on one line: those are cut
+    * out of the input, without a builder.
+    */
+-  private def scanPlainScalar(): String = {
++  private def scanPlainScalar(): Scalar = {
+     val from = in.offset
+     skipPlainLine()
+     val end = trimmedEnd(from, in.offset)
+-    if (!in.isNewline) str.substring(from, end)
++    if (!in.isNewline) plainScalars.plain(from, end)
+     else {
+       var breakAt    = in.offset
+       var breakLine  = in.line
+       var emptyLines = skipFlowBreak(quoted = false)
+       if (!continuesPlain) {
+         if (comments) recordConsumedBlankLines(breakAt, breakLine)
+-        str.substring(from, end)
++        plainScalars.plain(from, end)
+       } else {
+         val sb = new java.lang.StringBuilder
+         sb.append(str, from, end)
+@@ -619,7 +620,7 @@
+             }
+           }
+         }) {}
+-        sb.toString
++        Scalar(sb.toString, ScalarStyle.Plain)
+       }
+     }
+   }
+diff --git a/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/ScalarCacheSuite.scala b/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/ScalarCacheSuite.scala
+--- a/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/ScalarCacheSuite.scala
++++ b/core/shared/src/test/scala/org/virtuslab/yaml/tokenizer/ScalarCacheSuite.scala
+@@ -0,0 +1,37 @@
++package org.virtuslab.yaml.internal.load.reader
++
++import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
++
++class ScalarCacheSuite extends munit.FunSuite {
++
++  // every text of the input, small and large enough for the table
++  private def check(input: String, longest: Int): Unit = {
++    val cache = new ScalarCache(input)
++    for (from <- input.indices.take(400); n <- 0 to longest if from + n <= input.length) {
++      val scalar = cache.plain(from, from + n)
++      assertEquals(scalar.value, input.substring(from, from + n))
++      assertEquals(scalar.scalarStyle, ScalarStyle.Plain: ScalarStyle)
++    }
++  }
++
++  test("a scalar has its own text, whatever is in its slot") {
++    check("abcabdabeacb" * 20, 12)
++    check("abcabdabeacb" * 1000, 12)
++    check("a\u00e9b\ud83d\ude00c" * 1000, 12)
++  }
++
++  test("a repeated scalar is the same token") {
++    val input = "required: true\n" * 1000
++    val cache = new ScalarCache(input)
++    assert(cache.plain(0, 8) eq cache.plain(15, 23))
++  }
++
++  test("long scalars, and those of a small input, are not kept") {
++    val long  = "x" * 5000
++    val cache = new ScalarCache(long)
++    assert(cache.plain(0, 32) eq cache.plain(1, 33))
++    assert(cache.plain(0, 33) ne cache.plain(1, 34))
++    val small = new ScalarCache("a a")
++    assert(small.plain(0, 1) ne small.plain(2, 3))
++  }
++}
