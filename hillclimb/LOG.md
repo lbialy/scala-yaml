@@ -24,6 +24,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E10 share one range between the key and the value token of an entry, measured again | REJECTED | +3.02% | +0.78% |
 | E22 keep the scanned tokens in arrays, and scan each kind of token in a method of its own | ACCEPTED 2207d9e | +4.24% | +6.93% |
 | E16 scan a plain block key together with its ':' (from open/) | ACCEPTED 192130e | +10.30% | +11.75% |
+| E23 compose while parsing, on top of E22 | ACCEPTED 0087916 | +4.65% | +4.35% |
 
 ### Position against the targets
 
@@ -224,3 +225,12 @@ JVM:    score +10.30%; events core +11.78% (faster, B/op -0.00%); events dynamic
 Native: score +11.75%; events core +12.63% (faster, B/op -0.00%); events dynamics +15.71% (faster, B/op -0.00%); events TC57 +15.08% (faster, B/op -0.00%); node core +9.00% (faster, B/op -0.00%); node dynamics +9.32% (faster, B/op -0.00%); node TC57 +8.99% (faster, B/op -0.00%)
 Tests: pass (suite totals 2/1112/1069/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 558912 valid, 0 differences
 Notes: -
+
+## E23 — Compose while parsing, on top of E22 — ACCEPTED 0087916
+Hypothesis: half of `composeNode` on Native (7.7% of node time) is spent loading the kind of the next event, which has left the cache by the time composing starts; the list also keeps every event alive, which the collectors have to trace or copy.
+Change: new `EventSource.scala` (`FromList` for the public entry points, `FromParser` for `parseYaml`), `Composer.scala` (reads through it), `ParserImpl.nextEventOrNull`, `Yaml.scala`. `MultipleDocuments.KeepLast` and `parseManyYamls` still build the list.
+JVM:    score +4.65%; events core -0.22% (overlap, B/op -0.00%); events dynamics +1.22% (overlap, B/op -0.00%); events TC57 +2.04% (overlap, B/op -0.09%); node core +2.45% (faster, B/op -8.85%); node dynamics +6.30% (faster, B/op -8.78%); node TC57 +17.04% (faster, B/op -8.98%)
+Native: score +4.35%; events core -2.05% (overlap, B/op +0.00%); events dynamics +0.15% (overlap, B/op -0.00%); events TC57 +1.67% (faster, B/op -0.00%); node core +4.66% (faster, B/op -9.97%); node dynamics +10.47% (faster, B/op -9.94%); node TC57 +11.98% (faster, B/op -10.23%)
+Tests: pass (suite totals 2/1118/1075/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559609 valid, 0 differences
+Notes: only the node benchmarks can gain; events are untouched.
+This is E14 again on a new base. E14 gained 33% / 26% on node TC57, but was rejected for Native events -2.3%; it adds one method to the parser and does not change the code that `events` runs, and such a shift is as large as that of Native A against A (-2.35%). So the question was whether it stays on another base. This run decides; the patch is not tried a third time.
