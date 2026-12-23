@@ -13,6 +13,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E4 cut single-line plain scalars out of the input without a builder | ACCEPTED e14c047 | +14.26% | +9.11% |
 | E5 scan plain scalars in one loop with a local cursor | REJECTED | -1.72% | -4.75% |
 | E6 number the parser productions and drop the tuple per node | ACCEPTED 2ea6f47 | +11.08% | +7.60% |
+| E7 give the scanner a plain array queue for its tokens | ACCEPTED 43de161 | +2.79% | +3.44% |
 
 ### Position against the targets
 
@@ -94,5 +95,13 @@ Hypothesis: `getNextEventImpl` is an `eq` chain over 25 objects, `checkedEvent` 
 Change: `ParserImpl.scala`: productions are `Int` constants on an array stack, dispatched by a `switch`; `push(X); getNextEventImpl()` became a direct call of X; anchors and tags have a method of their own (`parseNodeWithProperties`); the depth is counted in `openCollection`/`endCollection`.
 JVM:    score +11.08%; events core +13.00% (faster, B/op -6.58%); events dynamics +6.22% (faster, B/op -6.71%); events TC57 +9.79% (faster, B/op -6.76%); node core +11.31% (faster, B/op -5.58%); node dynamics +15.11% (faster, B/op -5.74%); node TC57 +11.24% (faster, B/op -5.76%)
 Native: score +7.60%; events core +9.05% (faster, B/op -7.58%); events dynamics +3.66% (faster, B/op -7.77%); events TC57 +5.48% (faster, B/op -7.84%); node core +8.95% (faster, B/op -6.11%); node dynamics +15.49% (faster, B/op -6.31%); node TC57 +3.42% (faster, B/op -6.34%)
+Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
+Notes: -
+
+## E7 — Give the scanner a plain array queue for its tokens — ACCEPTED 43de161
+Hypothesis: every token goes through `mutable.ArrayDeque` (append, insert, apply, removeHead with index masks and bounds checks), and `needMoreTokens` runs for each look at a token, not once per token.
+Change: new `TokenQueue.scala` (with `TokenQueueSuite`, a model test on random operations); `Tokenizer.scala` caches the head (`ready`) until `popToken`; `TokenizerContext.scala`.
+JVM:    score +2.79%; events core +4.17% (overlap, B/op -0.00%); events dynamics +6.47% (faster, B/op -0.00%); events TC57 +2.10% (overlap, B/op -0.00%); node core +1.65% (overlap, B/op -0.00%); node dynamics +0.31% (overlap, B/op -0.00%); node TC57 +2.14% (overlap, B/op -0.00%)
+Native: score +3.44%; events core +3.71% (faster, B/op -1.02%); events dynamics +10.09% (faster, B/op -0.76%); events TC57 +1.35% (overlap, B/op -0.83%); node core +1.09% (faster, B/op -0.81%); node dynamics +3.80% (faster, B/op -0.61%); node TC57 +0.86% (overlap, B/op -0.66%)
 Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
 Notes: -
