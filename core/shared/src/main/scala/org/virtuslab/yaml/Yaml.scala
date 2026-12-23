@@ -3,7 +3,7 @@ package org.virtuslab
 import org.virtuslab.yaml.internal.dump.present.PresenterImpl
 import org.virtuslab.yaml.internal.dump.serialize.SerializerImpl
 import org.virtuslab.yaml.internal.load.compose.ComposerImpl
-import org.virtuslab.yaml.internal.load.parse.Event
+import org.virtuslab.yaml.internal.load.compose.EventSource
 import org.virtuslab.yaml.internal.load.parse.Parser
 import org.virtuslab.yaml.internal.load.parse.ParserImpl
 import org.virtuslab.yaml.internal.load.reader.Tokenizer
@@ -29,33 +29,36 @@ package object yaml {
       parseSettings: ParseSettings = ParseSettings.default
   ): Either[YamlError, Node] = {
     val parser = ParserImpl(Tokenizer.make(str, parseSettings.comments), parseSettings)
-    parser.getEvents().flatMap(events => composeOne(events, parser.documentCount, parseSettings))
-  }
-
-  // `parseYaml` reads one document: what to do with a stream of several is a setting
-  private def composeOne(
-      events: List[Event],
-      documents: Int,
-      settings: ParseSettings
-  ): Either[YamlError, Node] =
-    if (documents < 2) ComposerImpl.fromEvents(events, settings)
-    else
-      settings.multipleDocuments match {
-        case MultipleDocuments.KeepFirst => ComposerImpl.fromEvents(events, settings)
-        case MultipleDocuments.KeepLast =>
-          ComposerImpl.multipleFromEvents(events, settings).flatMap { nodes =>
+    // the last of several documents: all of them have to be composed
+    if (parseSettings.multipleDocuments eq MultipleDocuments.KeepLast) {
+      parser.getEvents().flatMap { events =>
+        if (parser.documentCount < 2) ComposerImpl.fromEvents(events, parseSettings)
+        else
+          ComposerImpl.multipleFromEvents(events, parseSettings).flatMap { nodes =>
             nodes.lastOption.toRight(new ComposerError("No events available"))
           }
-        case MultipleDocuments.Error =>
-          Left(
-            new ComposerError(
-              "The input has more than one YAML document, but parseYaml reads one: use " +
-                "parseManyYamls to read all of them, or set " +
-                "ParseSettings.withMultipleDocuments(MultipleDocuments.KeepFirst) or " +
-                "(MultipleDocuments.KeepLast)"
-            )
-          )
       }
+    } else {
+      // the events are composed as they are parsed; what follows the first document is parsed for
+      // its errors, which go before those of the composer
+      val events = new EventSource.FromParser(parser)
+      val first  = ComposerImpl.fromEvents(events, parseSettings)
+      events.drain()
+      if (events.failure ne null) Left(events.failure)
+      else if (
+        parser.documentCount < 2 || (parseSettings.multipleDocuments eq MultipleDocuments.KeepFirst)
+      ) first
+      else
+        Left(
+          new ComposerError(
+            "The input has more than one YAML document, but parseYaml reads one: use " +
+              "parseManyYamls to read all of them, or set " +
+              "ParseSettings.withMultipleDocuments(MultipleDocuments.KeepFirst) or " +
+              "(MultipleDocuments.KeepLast)"
+          )
+        )
+    }
+  }
 
   /** Parse multiple YAML documents from the given string.
     *

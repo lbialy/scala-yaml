@@ -44,7 +44,7 @@ trait Composer {
 object ComposerImpl extends Composer {
   // A lightweight mutable wrapper avoiding `Result` allocation per event.
   private class Context(
-      var events: List[Event],
+      val events: EventSource,
       val maxDepth: Int,
       val maxAliases: Int,
       val duplicateKeys: DuplicateKeys,
@@ -65,27 +65,32 @@ object ComposerImpl extends Composer {
   }
 
   override def fromEvents(events: List[Event], settings: ParseSettings): Either[YamlError, Node] =
-    if (events eq Nil) new Left(new ComposerError("No events available"))
-    else {
-      try {
-        val ctx = new Context(
-          events,
-          settings.maxNestingDepth,
-          settings.maxAliasesForCollections,
-          settings.duplicateKeys,
-          settings.comments,
-          settings.mergeKeys
-        )
-        new Right(
-          if (skipToDocument(ctx)) {
-            val root = finishDocument(ctx, composeNode(ctx))
-            if (ctx.comments) finishStream(ctx, root) else root
-          } else emptyStream(ctx)
-        )
-      } catch {
-        case err: ComposerError => new Left(err)
-        case NonFatal(e)        => new Left(unexpected(e))
-      }
+    fromEvents(new EventSource.FromList(events), settings)
+
+  /** Composes the first document of `events`, and reads no further than that takes. */
+  private[yaml] def fromEvents(
+      events: EventSource,
+      settings: ParseSettings
+  ): Either[YamlError, Node] =
+    try {
+      if (events.peek() eq null) throw new ComposerError("No events available")
+      val ctx = new Context(
+        events,
+        settings.maxNestingDepth,
+        settings.maxAliasesForCollections,
+        settings.duplicateKeys,
+        settings.comments,
+        settings.mergeKeys
+      )
+      new Right(
+        if (skipToDocument(ctx)) {
+          val root = finishDocument(ctx, composeNode(ctx))
+          if (ctx.comments) finishStream(ctx, root) else root
+        } else emptyStream(ctx)
+      )
+    } catch {
+      case err: YamlError => new Left(err)
+      case NonFatal(e)    => new Left(unexpected(e))
     }
 
   override def multipleFromEvents(
@@ -93,7 +98,7 @@ object ComposerImpl extends Composer {
       settings: ParseSettings
   ): Either[YamlError, List[Node]] = {
     val ctx = new Context(
-      events,
+      new EventSource.FromList(events),
       settings.maxNestingDepth,
       settings.maxAliasesForCollections,
       settings.duplicateKeys,
@@ -102,30 +107,30 @@ object ComposerImpl extends Composer {
     )
 
     @tailrec
-    def go(out: mutable.ListBuffer[Node]): List[Node] =
-      ctx.events match {
-        case e :: tail =>
-          e.kind match {
-            case _: EventKind.StreamEnd.type =>
-              ctx.events = tail
-              // comments after the last document are end comments of its root
-              if (ctx.comments && out.nonEmpty) {
-                val last = out.remove(out.size - 1)
-                out.addOne(attachStreamEnd(ctx, last))
-              }
-              out.toList
-            case _: EventKind.StreamStart.type | _: EventKind.DocumentEnd =>
-              ctx.events = tail
-              go(out)
-            case k if isCommentEvent(k) =>
-              ctx.events = tail
-              hold(ctx, k)
-              go(out)
-            case _ =>
-              go(out.addOne(finishDocument(ctx, composeNode(ctx))))
-          }
-        case _ => out.toList
-      }
+    def go(out: mutable.ListBuffer[Node]): List[Node] = {
+      val e = ctx.events.peek()
+      if (e eq null) out.toList
+      else
+        e.kind match {
+          case _: EventKind.StreamEnd.type =>
+            ctx.events.skip()
+            // comments after the last document are end comments of its root
+            if (ctx.comments && out.nonEmpty) {
+              val last = out.remove(out.size - 1)
+              out.addOne(attachStreamEnd(ctx, last))
+            }
+            out.toList
+          case _: EventKind.StreamStart.type | _: EventKind.DocumentEnd =>
+            ctx.events.skip()
+            go(out)
+          case k if isCommentEvent(k) =>
+            ctx.events.skip()
+            hold(ctx, k)
+            go(out)
+          case _ =>
+            go(out.addOne(finishDocument(ctx, composeNode(ctx))))
+        }
+    }
 
     try new Right(go(new mutable.ListBuffer[Node]))
     catch {
@@ -136,20 +141,21 @@ object ComposerImpl extends Composer {
 
   // Goes to the start of the first document; false when the stream ends without one.
   @tailrec
-  private def skipToDocument(ctx: Context): Boolean =
-    ctx.events match {
-      case e :: tail =>
-        val k = e.kind
-        if (isCommentEvent(k)) {
-          ctx.events = tail
-          hold(ctx, k)
-          skipToDocument(ctx)
-        } else if (k eq EventKind.StreamStart) {
-          ctx.events = tail
-          skipToDocument(ctx)
-        } else k ne EventKind.StreamEnd
-      case _ => true
+  private def skipToDocument(ctx: Context): Boolean = {
+    val e = ctx.events.peek()
+    if (e eq null) true
+    else {
+      val k = e.kind
+      if (isCommentEvent(k)) {
+        ctx.events.skip()
+        hold(ctx, k)
+        skipToDocument(ctx)
+      } else if (k eq EventKind.StreamStart) {
+        ctx.events.skip()
+        skipToDocument(ctx)
+      } else k ne EventKind.StreamEnd
     }
+  }
 
   // What a stream without documents is when one is asked for: an empty node, as the document of a
   // lone `---` is, with the comments of the stream.
@@ -163,16 +169,21 @@ object ComposerImpl extends Composer {
 
   // Comments between the `...` of the only document and the end of the stream.
   private def finishStream(ctx: Context, root: Node): Node = {
-    var rest = ctx.events
+    var n    = 0
+    var next = ctx.events.peek()
     while (
-      rest.nonEmpty && (isCommentEvent(rest.head.kind) ||
-        rest.head.kind.isInstanceOf[EventKind.DocumentEnd])
-    ) rest = rest.tail
-    if (rest.isEmpty || (rest.head.kind ne EventKind.StreamEnd)) root // another document
+      (next ne null) &&
+      (isCommentEvent(next.kind) || next.kind.isInstanceOf[EventKind.DocumentEnd])
+    ) {
+      n += 1
+      next = ctx.events.peek(n)
+    }
+    if ((next eq null) || (next.kind ne EventKind.StreamEnd)) root // another document
     else {
-      while (ctx.events ne rest) {
-        if (isCommentEvent(ctx.events.head.kind)) hold(ctx, ctx.events.head.kind)
-        ctx.events = ctx.events.tail
+      while (n > 0) {
+        val kind = ctx.events.next().kind
+        if (isCommentEvent(kind)) hold(ctx, kind)
+        n -= 1
       }
       attachStreamEnd(ctx, root)
     }
@@ -350,17 +361,17 @@ object ComposerImpl extends Composer {
   }
 
   // An inline comment that comes right after the node that just ended.
-  private def takeInline(ctx: Context): Option[Comment] =
-    ctx.events match {
-      case e :: tail =>
-        e.kind match {
-          case c: EventKind.Comment if c.inline =>
-            ctx.events = tail
-            new Some(new Comment(CommentKind.Inline, c.text, c.column))
-          case _ => None
-        }
-      case _ => None
-    }
+  private def takeInline(ctx: Context): Option[Comment] = {
+    val e = ctx.events.peek()
+    if (e eq null) None
+    else
+      e.kind match {
+        case c: EventKind.Comment if c.inline =>
+          ctx.events.skip()
+          new Some(new Comment(CommentKind.Inline, c.text, c.column))
+        case _ => None
+      }
+  }
 
   private def withComments(p: Presentation, c: Comments): Presentation =
     if (c.isEmpty) p else p.withComments(c)
@@ -369,16 +380,17 @@ object ComposerImpl extends Composer {
   private def finishDocument(ctx: Context, root: Node): Node =
     if (!ctx.comments) root
     else {
-      while (ctx.events.nonEmpty && isCommentEvent(ctx.events.head.kind)) {
-        hold(ctx, ctx.events.head.kind)
-        ctx.events = ctx.events.tail
+      var next = ctx.events.peek()
+      while ((next ne null) && isCommentEvent(next.kind)) {
+        hold(ctx, next.kind)
+        ctx.events.skip()
+        next = ctx.events.peek()
       }
-      ctx.events match {
-        case e :: _
-            if !(e.kind.isInstanceOf[EventKind.DocumentEnd] || (e.kind eq EventKind.StreamEnd)) =>
-          root
-        case _ => attachEnd(ctx, root)
-      }
+      if (
+        (next eq null) || next.kind.isInstanceOf[EventKind.DocumentEnd] ||
+        (next.kind eq EventKind.StreamEnd)
+      ) attachEnd(ctx, root)
+      else root
     }
 
   private def attachEnd(ctx: Context, root: Node): Node = {
@@ -523,10 +535,8 @@ object ComposerImpl extends Composer {
     ctx.aliasesToCollections = 0 // per document: composeNode reads one
     var done = null: Node
     while (done eq null) {
-      val events = ctx.events
-      if (events.isEmpty) missingEnd(stack)
-      val head = events.head
-      ctx.events = events.tail
+      val head = ctx.events.next()
+      if (head eq null) missingEnd(stack)
       val top  = stack.peek() // null when no collection is open
       val kind = head.kind
       val node = kind match {
@@ -580,16 +590,16 @@ object ComposerImpl extends Composer {
   private def rootMarks(ctx: Context, p: Presentation, parent: Frame): Presentation =
     if (parent ne null) p
     else {
-      var rest = ctx.events
-      while (ctx.comments && rest.nonEmpty && isCommentEvent(rest.head.kind)) rest = rest.tail
-      val explicitEnd = rest match {
-        case e :: _ =>
-          e.kind match {
-            case d: EventKind.DocumentEnd => d.explicit
-            case _                        => false
-          }
-        case _ => false
+      var n    = 0
+      var next = ctx.events.peek()
+      while (ctx.comments && (next ne null) && isCommentEvent(next.kind)) {
+        n += 1
+        next = ctx.events.peek(n)
       }
+      val explicitEnd = (next ne null) && (next.kind match {
+        case d: EventKind.DocumentEnd => d.explicit
+        case _                        => false
+      })
       if (ctx.explicitStart || explicitEnd)
         p.withDocumentMarkers(ctx.explicitStart, explicitEnd)
       else p

@@ -190,6 +190,14 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
       case NonFatal(e)    => new Left(unexpected(e))
     }
 
+  /** The next event, or null after the last one. Throws a `YamlError` and nothing else. */
+  private[yaml] def nextEventOrNull(): Event =
+    try if (productions.nonEmpty || queued.nonEmpty) nextEvent() else null
+    catch {
+      case err: YamlError => throw err
+      case NonFatal(e)    => throw unexpected(e)
+    }
+
   override def getNextEvent(): Either[YamlError, Event] =
     try
       new Right({
