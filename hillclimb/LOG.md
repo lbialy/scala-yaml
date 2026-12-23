@@ -264,3 +264,9 @@ Native: score -0.02%; events core +0.03% (overlap, B/op -0.00%); events dynamics
 Tests: pass (suite totals 2/1125/1082/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559265 valid, 0 differences
 Notes: equal keys always get the same bit, so a duplicate can never be missed.
 Rejected because: jvm CorpusBench.fromStringToEvents, name=cgmes-core.yml slower 0.983746812634532, no clear win.
+
+## JVM ComposeBench -5.07% at the checkpoint after E23, explained
+It is real for two files and comes from E23 (compose while parsing). ComposeBench on the JVM, 3 rounds, HEAD against 192130e (the commit before E23): core -7.49% (slower), dynamics -8.42% (slower), TC57 +4.88% (overlap); allocation unchanged. Against 19d4dc1: core -5.59%, dynamics -10.67%, TC57 -1.35%.
+- ComposeBench composes a finished `List[Event]`. The composer now reads any input through an `EventSource`, for lists `EventSource.FromList`. `parseYaml` no longer builds that list; it gains 2-17% on the JVM. The loss is for callers of `ComposerImpl.fromEvents` and, by the same path, `parseManyYamls` and `MultipleDocuments.KeepLast`, whose time is mostly parsing.
+- C2 inlines `FromList.next` completely, and two rewrites changed nothing: an abstract class instead of the trait (-6.5% / -8.4%), and one pattern match instead of `isEmpty`/`head`/`tail` (-8.5% / -6.7%); neither is kept. The compilation logs show the methods around the loop, such as `endMapping`, inlined differently from run to run on both sides, so the best guess is a different layout of the compiled loop, not extra work. That is not proven.
+- Native composes lists 23% faster than at the last checkpoint (1 round).
