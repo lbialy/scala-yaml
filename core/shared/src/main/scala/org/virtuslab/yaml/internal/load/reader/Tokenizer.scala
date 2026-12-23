@@ -286,91 +286,10 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
             )
           case _ => throw ScannerError.from(in.range, "A directive needs a name after '%'")
         }
-      case '"' =>
-        val sb = new java.lang.StringBuilder
-        // an escape sequence produces content: whitespace it yields is never folded away
-        var trimFloor = 0
-
-        @tailrec
-        def readScalar(): String = in.peek() match {
-          case '"' =>
-            in.skipCharacter()
-            sb.toString
-          case '\\' =>
-            val e = in.peek(1)
-            if (e == '\n' || e == '\r') {
-              in.skipCharacter() // skip '\'
-              foldFlowBreak(sb, trimFloor, escaped = true)
-              checkNoDocumentMarkerInQuotedScalar()
-            } else {
-              readEscape(sb)
-              trimFloor = sb.length
-            }
-            readScalar()
-          case EOF =>
-            throw ScannerError.from(in.range, "Unterminated double quoted scalar")
-          case c =>
-            if (in.isNewline) {
-              foldFlowBreak(sb, trimFloor, escaped = false)
-              checkNoDocumentMarkerInQuotedScalar()
-            } else {
-              in.skipCharacter()
-              sb.append(c.toChar)
-            }
-            readScalar()
-        }
-
-        val offset = in.offset
-        val line   = in.line
-        val column = in.column
-        in.skipCharacter() // skip opening double quote
-        val scalarToken =
-          new Token(
-            Scalar(readScalar(), ScalarStyle.DoubleQuoted),
-            in.rangeFrom(offset, line, column)
-          )
-        appendKeyToken(queue, scalarToken)
-        ctx.jsonLikeTokens = ctx.tokensScanned
-      case '\'' =>
-        val sb = new java.lang.StringBuilder
-
-        @tailrec
-        def readScalar(): String = (in.peek(): @switch) match {
-          case '\'' =>
-            if (in.peek(1) == '\'') {
-              in.skipN(2)
-              sb.append('\'')
-              readScalar()
-            } else {
-              in.skipCharacter()
-              sb.toString
-            }
-          case EOF =>
-            throw ScannerError.from(in.range, "Unterminated single quoted scalar")
-          case c =>
-            if (in.isNewline) {
-              foldFlowBreak(sb, 0, escaped = false)
-              checkNoDocumentMarkerInQuotedScalar()
-            } else {
-              in.skipCharacter()
-              sb.append(c.toChar)
-            }
-            readScalar()
-        }
-
-        val offset = in.offset
-        val line   = in.line
-        val column = in.column
-        in.skipCharacter() // skip single quote
-        val scalarToken =
-          new Token(
-            Scalar(readScalar(), ScalarStyle.SingleQuoted),
-            in.rangeFrom(offset, line, column)
-          )
-        appendKeyToken(queue, scalarToken)
-        ctx.jsonLikeTokens = ctx.tokensScanned
-      case '|' => queue.append(scanBlockScalar(folded = false))
-      case '>' => queue.append(scanBlockScalar(folded = true))
+      case '"'  => appendQuotedScalar(queue, ScalarStyle.DoubleQuoted)
+      case '\'' => appendQuotedScalar(queue, ScalarStyle.SingleQuoted)
+      case '|'  => queue.append(scanBlockScalar(folded = false))
+      case '>'  => queue.append(scanBlockScalar(folded = true))
       case '*' =>
         val aliasToken = parseAnchorToken(true)
         appendKeyToken(queue, aliasToken)
@@ -493,6 +412,124 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
           // a scalar that ended on a later line has consumed the line break
           if (in.line != line) ctx.allowKeys()
         }
+    }
+  }
+
+  private def appendQuotedScalar(queue: TokenQueue, style: ScalarStyle): Unit = {
+    val offset = in.offset
+    val line   = in.line
+    val column = in.column
+    in.skipCharacter() // skip the opening quote
+    val value = if (style eq ScalarStyle.DoubleQuoted) scanDoubleQuoted() else scanSingleQuoted()
+    appendKeyToken(
+      queue,
+      new Token(Scalar(value, style), in.rangeFrom(offset, line, column))
+    )
+    ctx.jsonLikeTokens = ctx.tokensScanned
+  }
+
+  /**
+   * The end of the run of characters at the cursor that stand for themselves in a quoted scalar
+   * and need no check: printable ASCII except the quote and the backslash.
+   */
+  private def quotedRunEnd(quote: Char): Int = {
+    val len = str.length
+    var i   = in.offset
+    while (
+      i < len && {
+        val c = str.charAt(i)
+        c >= ' ' && c < '\u007f' && c != quote && c != '\\'
+      }
+    ) i += 1
+    i
+  }
+
+  // the cursor is after the opening quote, and ends after the closing one
+  private def scanDoubleQuoted(): String = {
+    val start = in.offset
+    val first = quotedRunEnd('"')
+    in.skipInLine(first - start)
+    if (in.peek() == '"') { // on one line and without escapes: a piece of the input
+      in.skipCharacter()
+      str.substring(start, first)
+    } else {
+      val sb = new java.lang.StringBuilder
+      sb.append(str, start, first)
+      // an escape sequence produces content: whitespace it yields is never folded away
+      var trimFloor = 0
+      var closed    = false
+      while (!closed) {
+        in.peek() match {
+          case '"' =>
+            in.skipCharacter()
+            closed = true
+          case '\\' =>
+            val e = in.peek(1)
+            if (e == '\n' || e == '\r') {
+              in.skipCharacter() // skip '\'
+              foldFlowBreak(sb, trimFloor, escaped = true)
+              checkNoDocumentMarkerInQuotedScalar()
+            } else {
+              readEscape(sb)
+              trimFloor = sb.length
+            }
+          case EOF =>
+            throw ScannerError.from(in.range, "Unterminated double quoted scalar")
+          case c =>
+            if (Chars.isBreak(c)) {
+              foldFlowBreak(sb, trimFloor, escaped = false)
+              checkNoDocumentMarkerInQuotedScalar()
+            } else appendQuotedRun(sb, c, '"')
+        }
+      }
+      sb.toString
+    }
+  }
+
+  // the cursor is after the opening quote, and ends after the closing one
+  private def scanSingleQuoted(): String = {
+    val start = in.offset
+    val first = quotedRunEnd('\'')
+    in.skipInLine(first - start)
+    if (in.peek() == '\'' && in.peek(1) != '\'') { // on one line: a piece of the input
+      in.skipCharacter()
+      str.substring(start, first)
+    } else {
+      val sb = new java.lang.StringBuilder
+      sb.append(str, start, first)
+      var closed = false
+      while (!closed) {
+        in.peek() match {
+          case '\'' =>
+            if (in.peek(1) == '\'') {
+              in.skipN(2)
+              sb.append('\'')
+            } else {
+              in.skipCharacter()
+              closed = true
+            }
+          case EOF =>
+            throw ScannerError.from(in.range, "Unterminated single quoted scalar")
+          case c =>
+            if (Chars.isBreak(c)) {
+              foldFlowBreak(sb, 0, escaped = false)
+              checkNoDocumentMarkerInQuotedScalar()
+            } else appendQuotedRun(sb, c, '\'')
+        }
+      }
+      sb.toString
+    }
+  }
+
+  // `c`, the character at the cursor, and the run after it; the reader checks that it is printable
+  private def appendQuotedRun(sb: java.lang.StringBuilder, c: Int, quote: Char): Unit = {
+    in.skipCharacter()
+    sb.append(c.toChar)
+    val from  = in.offset
+    val until = quotedRunEnd(quote)
+    if (until > from) {
+      sb.append(str, from, until)
+      in.skipInLine(until - from)
     }
   }
 
