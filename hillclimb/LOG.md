@@ -214,3 +214,4 @@ JVM:    score +4.24%; events core +2.46% (overlap, B/op -28.02%); events dynamic
 Native: score +6.93%; events core -0.93% (overlap, B/op -31.34%); events dynamics -1.81% (overlap, B/op -31.41%); events TC57 +14.64% (faster, B/op -32.13%); node core +3.46% (faster, B/op -24.81%); node dynamics +7.64% (faster, B/op -25.07%); node TC57 +20.34% (faster, B/op -25.49%)
 Tests: pass (suite totals 2/1103/1060/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559011 valid, 0 differences
 Notes: E15 and E9 combined; both were rejected on their own.
+A close call: JVM events cgmes-dynamics is slower in all three rounds, by 1.48%, and the limit is 1.5%. The events path has not gained on the JVM from allocating 28% less.
