@@ -91,7 +91,7 @@ Patches are in `hillclimb/rejected/`.
 - **E12** (`open/`): find the next token without the general white space loop. Not measured, and may need rebasing.
 - **E21** (`open/`): reuse the event of a repeated scalar. It needs E20, so it can be dropped.
 - Profile again: the last profile is from before E13.
-- Find out why 28-32% less allocation in E22 did not make events faster on the JVM.
+- Find out why 28% less allocation in E22 did not make events faster on the JVM.
 - Repeat the 40 short forks, to see whether E22 removed the slow ones.
 - Make the `pos` option of a `ScalarNode` on demand (not written).
 - Repeat the comparison on Apple Silicon.
