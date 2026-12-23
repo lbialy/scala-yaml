@@ -27,6 +27,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E23 compose while parsing, on top of E22 | ACCEPTED 0087916 | +4.65% | +4.35% |
 | E17 give an event its range without an Option (from open/) | REJECTED | +1.77% | +1.02% |
 | E18 tell the keys of a small mapping apart by length and two characters (from open/) | REJECTED | +0.13% | -0.02% |
+| E19 collect the entries of all open mappings in one array (from open/) | REJECTED | +0.26% | +2.04% |
 
 ### Position against the targets
 
@@ -270,3 +271,13 @@ It is real for two files and comes from E23 (compose while parsing). ComposeBenc
 - ComposeBench composes a finished `List[Event]`. The composer now reads any input through an `EventSource`, for lists `EventSource.FromList`. `parseYaml` no longer builds that list; it gains 2-17% on the JVM. The loss is for callers of `ComposerImpl.fromEvents` and, by the same path, `parseManyYamls` and `MultipleDocuments.KeepLast`, whose time is mostly parsing.
 - C2 inlines `FromList.next` completely, and two rewrites changed nothing: an abstract class instead of the trait (-6.5% / -8.4%), and one pattern match instead of `isEmpty`/`head`/`tail` (-8.5% / -6.7%); neither is kept. The compilation logs show the methods around the loop, such as `endMapping`, inlined differently from run to run on both sides, so the best guess is a different layout of the compiled loop, not extra work. That is not proven.
 - Native composes lists 23% faster than at the last checkpoint (1 round).
+
+## E19 — Collect the entries of all open mappings in one array (from open/) — REJECTED
+Hypothesis: a mapping of five entries allocates a builder, an array of 8, one of 16 and one of 10 references; only the last is kept.
+Change: `OrderedNodeMap.Builder` (`open`/`close`, entries of the current mapping at the top of a shared array; `keepLast` works in place), `Composer.scala`.
+JVM:    score +0.26%; events core -0.05% (overlap, B/op -0.00%); events dynamics -2.70% (overlap, B/op +0.00%); events TC57 -0.65% (overlap, B/op +0.00%); node core +2.20% (overlap, B/op -4.99%); node dynamics +2.54% (overlap, B/op -5.16%); node TC57 +0.34% (overlap, B/op -5.04%)
+Native: score +2.04%; events core +0.03% (overlap, B/op -0.00%); events dynamics +1.84% (overlap, B/op -0.00%); events TC57 -0.22% (overlap, B/op +0.00%); node core +4.27% (overlap, B/op -7.02%); node dynamics +3.83% (overlap, B/op -7.51%); node TC57 +2.55% (overlap, B/op -7.29%)
+Tests: pass (suite totals 2/1118/1075/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559484 valid, 0 differences
+Notes: only the node benchmarks can gain. The patch in open/ was built on E17 and E18, both rejected; this one is the same change without them.
+First run, 3 rounds: JVM +0.95%, Native +1.59% (no clear win); measured again with 5 rounds, which decides.
+Rejected because: no clear win.

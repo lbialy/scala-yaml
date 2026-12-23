@@ -1,7 +1,8 @@
 diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
+index c9267fe..1faa28c 100644
 --- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
 +++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
-@@ -57,6 +57,8 @@
+@@ -57,6 +57,8 @@ object ComposerImpl extends Composer {
      // the document being composed: whether `---` was written, and its aliases to collections
      var explicitStart: Boolean    = false
      var aliasesToCollections: Int = 0
@@ -10,7 +11,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
  
      def getAliases: java.util.HashMap[Anchor, Node] = {
        if (aliases eq null) aliases = new java.util.HashMap[Anchor, Node]
-@@ -445,13 +447,14 @@
+@@ -445,13 +447,14 @@ object ComposerImpl extends Composer {
        anchor: Option[Anchor],
        val tag: Tag,
        presentation: Presentation,
@@ -31,7 +32,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
    }
  
    // The tag of a node written with one; the non-specific tag `!` says that the kind of the node
-@@ -570,7 +573,7 @@
+@@ -570,7 +573,7 @@ object ComposerImpl extends Composer {
          else {
            if (ctx.mergeKeys && isMergeKey(f.key))
              holdMerge(ctx, f, node, kind.isInstanceOf[EventKind.Alias])
@@ -40,7 +41,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
            f.firstChildPos = f.key.pos
            f.key = null
          }
-@@ -681,14 +684,21 @@
+@@ -681,14 +684,21 @@ object ComposerImpl extends Composer {
          ms.metadata.anchor,
          tag,
          decorate(Presentation.flowCollectionPresentation, ms.metadata),
@@ -51,7 +52,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        if (ctx.comments) frame.blockComments = takeBlock(ctx)
        stack.push(frame)
      } else {
-       val column = blockColumn(range)
+       val column = blockColumn(pos)
        stack.push(
 -        new MapFrame(ms.metadata.anchor, tag, blockPresentation(ms.metadata, column, top), column)
 +        new MapFrame(
@@ -64,7 +65,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        )
      }
    }
-@@ -712,13 +722,14 @@
+@@ -712,13 +722,14 @@ object ComposerImpl extends Composer {
      val f = stack.pop().asInstanceOf[MapFrame]
      // keys must be unique: fail, or keep the last value of a repeated key
      if (ctx.duplicateKeys eq DuplicateKeys.Error) {
@@ -83,9 +84,10 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        if (f.mergeValue eq null) own else merged(own, f.mergeValue),
        f.tag,
 diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
+index 98fbc84..a2efce1 100644
 --- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
 +++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
-@@ -100,33 +100,54 @@
+@@ -100,33 +100,54 @@ private[yaml] object OrderedNodeMap {
    private final val ScanLimit     = 8
    private final val PairwiseLimit = 8
  
@@ -140,7 +142,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
 +
      /** The second key of two equal keys among the entries so far, or null. */
      def firstDuplicate(): Node =
-       if (size < 2 || size <= PairwiseLimit && differAtAGlance) null
+       if (size < 2) null
        else if (size <= PairwiseLimit) {
          var i = 1
          while (i < size) {
@@ -154,7 +156,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
              j += 1
            }
            i += 1
-@@ -137,11 +158,11 @@
+@@ -137,11 +158,11 @@ private[yaml] object OrderedNodeMap {
          val mask  = slots.length - 1
          var i     = 0
          while (i < size) {
@@ -170,16 +172,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
              s = (s + 1) & mask
              at = slots(s)
            }
-@@ -158,7 +179,7 @@
-       var seen = 0L
-       var i    = 0
-       while (i < size) {
--        arr(2 * i) match {
-+        key(i) match {
-           case s: Node.ScalarNode =>
-             val v = s.value
-             val n = v.length
-@@ -181,28 +202,28 @@
+@@ -159,28 +180,28 @@ private[yaml] object OrderedNodeMap {
        if (firstDuplicate() ne null) {
          val slots = newSlots()
          val mask  = slots.length - 1
