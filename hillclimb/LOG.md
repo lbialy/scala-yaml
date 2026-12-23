@@ -26,6 +26,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E16 scan a plain block key together with its ':' (from open/) | ACCEPTED 192130e | +10.30% | +11.75% |
 | E23 compose while parsing, on top of E22 | ACCEPTED 0087916 | +4.65% | +4.35% |
 | E17 give an event its range without an Option (from open/) | REJECTED | +1.77% | +1.02% |
+| E18 tell the keys of a small mapping apart by length and two characters (from open/) | REJECTED | +0.13% | -0.02% |
 
 ### Position against the targets
 
@@ -254,3 +255,12 @@ Tests: pass (suite totals 2/1118/1075/9; yaml-test-suite 402/402); fuzzing again
 Notes: mostly for the events benchmarks, the node benchmarks save it for start and end events only.
 First run, 3 rounds: JVM +1.56%, Native +2.15% (no clear win); measured again with 5 rounds, which decides.
 Rejected because: no clear win.
+
+## E18 — Tell the keys of a small mapping apart by length and two characters (from open/) — REJECTED
+Hypothesis: `firstDuplicate` is 4.5% of node time on the JVM: a mapping of six entries takes 15 string comparisons.
+Change: `OrderedNodeMap.scala`, `differAtAGlance`; new `SmallMappingSuite`.
+JVM:    score +0.13%; events core -1.63% (slower, B/op +0.00%); events dynamics -1.33% (overlap, B/op +0.00%); events TC57 +1.58% (faster, B/op -0.00%); node core +0.35% (overlap, B/op +0.00%); node dynamics -0.66% (overlap, B/op +0.00%); node TC57 +2.51% (overlap, B/op -0.00%)
+Native: score -0.02%; events core +0.03% (overlap, B/op -0.00%); events dynamics +0.34% (overlap, B/op -0.00%); events TC57 -1.40% (overlap, B/op +0.00%); node core +0.07% (overlap, B/op -0.00%); node dynamics -1.28% (overlap, B/op +0.00%); node TC57 +2.16% (overlap, B/op -0.00%)
+Tests: pass (suite totals 2/1125/1082/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559265 valid, 0 differences
+Notes: equal keys always get the same bit, so a duplicate can never be missed.
+Rejected because: jvm CorpusBench.fromStringToEvents, name=cgmes-core.yml slower 0.983746812634532, no clear win.

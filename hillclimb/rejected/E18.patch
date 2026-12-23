@@ -1,7 +1,8 @@
 diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
+index 98fbc84..32cd900 100644
 --- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
 +++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
-@@ -119,7 +119,7 @@
+@@ -119,7 +119,7 @@ private[yaml] object OrderedNodeMap {
  
      /** The second key of two equal keys among the entries so far, or null. */
      def firstDuplicate(): Node =
@@ -10,7 +11,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        else if (size <= PairwiseLimit) {
          var i = 1
          while (i < size) {
-@@ -151,6 +151,28 @@
+@@ -151,6 +151,28 @@ private[yaml] object OrderedNodeMap {
          null
        }
  
@@ -40,7 +41,9 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
       * Leaves one entry per key: the first key (and its position) with the value of the last entry
       * that has an equal key. Does nothing when the keys are distinct.
 diff --git a/core/shared/src/test/scala/org/virtuslab/yaml/SmallMappingSuite.scala b/core/shared/src/test/scala/org/virtuslab/yaml/SmallMappingSuite.scala
---- a/core/shared/src/test/scala/org/virtuslab/yaml/SmallMappingSuite.scala
+new file mode 100644
+index 0000000..40b3e7b
+--- /dev/null
 +++ b/core/shared/src/test/scala/org/virtuslab/yaml/SmallMappingSuite.scala
 @@ -0,0 +1,74 @@
 +package org.virtuslab.yaml
