@@ -1,7 +1,8 @@
 diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
+index c9267fe..4145fb0 100644
 --- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
 +++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
-@@ -486,8 +486,8 @@
+@@ -486,8 +486,8 @@ object ComposerImpl extends Composer {
      }
  
    // The column where a block collection's entries start, -1 when the event has no position.
@@ -12,7 +13,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
  
    // The presentation of a block collection whose entries start at `column` (from blockColumn);
    // `parent` is the open collection around it. Kept apart from blockColumn: a tuple of the two
-@@ -540,17 +540,17 @@
+@@ -540,17 +540,17 @@ object ComposerImpl extends Composer {
        val top  = stack.peek() // null when no collection is open
        val kind = head.kind
        val node = kind match {
@@ -33,7 +34,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
            null
          case other => otherEvent(ctx, other)
        }
-@@ -608,7 +608,7 @@
+@@ -608,7 +608,7 @@ object ComposerImpl extends Composer {
    private def composeScalar(
        ctx: Context,
        s: EventKind.Scalar,
@@ -42,7 +43,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        top: Frame
    ): Node = {
      val tag = s.metadata.tag match {
-@@ -633,7 +633,7 @@
+@@ -633,7 +633,7 @@ object ComposerImpl extends Composer {
          sp = withComments(sp, Comments(takeBlock(ctx), None, Nil))
        }
      }
@@ -51,7 +52,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
      s.metadata.anchor match {
        case Some(a) => ctx.getAliases.put(a, node)
        case _       =>
-@@ -645,7 +645,7 @@
+@@ -645,7 +645,7 @@ object ComposerImpl extends Composer {
        ctx: Context,
        stack: FrameStack,
        ss: EventKind.SequenceStart,
@@ -60,7 +61,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        top: Frame
    ): Unit = {
      if (stack.size >= ctx.maxDepth) throw new ComposerError(NestingLimit.message(ctx.maxDepth))
-@@ -660,7 +660,7 @@
+@@ -660,7 +660,7 @@ object ComposerImpl extends Composer {
        if (ctx.comments) frame.blockComments = takeBlock(ctx)
        stack.push(frame)
      } else {
@@ -69,7 +70,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        stack.push(
          new SeqFrame(ss.metadata.anchor, tag, blockPresentation(ss.metadata, column, top), column)
        )
-@@ -671,7 +671,7 @@
+@@ -671,7 +671,7 @@ object ComposerImpl extends Composer {
        ctx: Context,
        stack: FrameStack,
        ms: EventKind.MappingStart,
@@ -78,7 +79,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        top: Frame
    ): Unit = {
      if (stack.size >= ctx.maxDepth) throw new ComposerError(NestingLimit.message(ctx.maxDepth))
-@@ -686,7 +686,7 @@
+@@ -686,7 +686,7 @@ object ComposerImpl extends Composer {
        if (ctx.comments) frame.blockComments = takeBlock(ctx)
        stack.push(frame)
      } else {
@@ -88,9 +89,10 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
          new MapFrame(ms.metadata.anchor, tag, blockPresentation(ms.metadata, column, top), column)
        )
 diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/Event.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/Event.scala
+index 021519e..377544a 100644
 --- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/Event.scala
 +++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/Event.scala
-@@ -15,14 +15,20 @@
+@@ -15,14 +15,20 @@ import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
   * sequence ::= SEQUENCE-START node* SEQUENCE-END
   * mapping ::= MAPPING-START (node node)* MAPPING-END
   */
@@ -116,9 +118,10 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/E
  
  sealed abstract class EventKind
 diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
+index d044aee..be88546 100644
 --- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
 +++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
-@@ -138,10 +138,9 @@
+@@ -138,10 +138,9 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
      else {
        val event = getNextEventImpl()
        // the comments located before the event come first
@@ -132,7 +135,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/P
        if (before eq Nil) event
        else {
          before.foreach { c =>
-@@ -149,7 +148,7 @@
+@@ -149,7 +148,7 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
              new Event(
                if (c.blank) EventKind.BlankLine
                else new EventKind.Comment(c.text, c.inline, c.column),

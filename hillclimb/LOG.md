@@ -25,6 +25,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E22 keep the scanned tokens in arrays, and scan each kind of token in a method of its own | ACCEPTED 2207d9e | +4.24% | +6.93% |
 | E16 scan a plain block key together with its ':' (from open/) | ACCEPTED 192130e | +10.30% | +11.75% |
 | E23 compose while parsing, on top of E22 | ACCEPTED 0087916 | +4.65% | +4.35% |
+| E17 give an event its range without an Option (from open/) | REJECTED | +1.77% | +1.02% |
 
 ### Position against the targets
 
@@ -243,3 +244,13 @@ Against the previous checkpoint (19d4dc1), 1 round, short settings:
 - JVM ComposeBench -5.07% (Node TC57CIM -3.3, Node cgmes-core -3.8, Node cgmes-dynamics -8.0) **<-3%: to explain**
 - Native ParsingBench +10.54% (Events docker-compose +25.2, Events geo +13.1, Node docker-compose +17.5, Node geo +2.8, Struct docker-compose +11.2, Struct geo -4.1)
 - Native ComposeBench +23.30% (Node TC57CIM +34.1, Node cgmes-core -6.8, Node cgmes-dynamics +50.0)
+
+## E17 — Give an event its range without an Option (from open/) — REJECTED
+Hypothesis: 16 bytes per event for a `Some` that only scalar nodes need.
+Change: `Event.scala` (internal: `Event(kind, range)`, `pos` computed), `ParserImpl.scala`, `Composer.scala`.
+JVM:    score +1.77%; events core +2.65% (faster, B/op -7.48%); events dynamics +0.52% (overlap, B/op -7.34%); events TC57 +5.28% (faster, B/op -7.56%); node core +1.59% (overlap, B/op -1.62%); node dynamics +0.77% (overlap, B/op -1.13%); node TC57 -0.11% (overlap, B/op -1.36%)
+Native: score +1.02%; events core +2.73% (overlap, B/op -6.90%); events dynamics +0.97% (overlap, B/op -6.80%); events TC57 -1.36% (overlap, B/op -7.08%); node core +3.19% (faster, B/op -1.39%); node dynamics +1.95% (overlap, B/op -0.97%); node TC57 -1.25% (overlap, B/op -1.18%)
+Tests: pass (suite totals 2/1118/1075/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559963 valid, 0 differences
+Notes: mostly for the events benchmarks, the node benchmarks save it for start and end events only.
+First run, 3 rounds: JVM +1.56%, Native +2.15% (no clear win); measured again with 5 rounds, which decides.
+Rejected because: no clear win.
