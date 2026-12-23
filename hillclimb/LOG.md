@@ -204,3 +204,4 @@ Native: score +0.78%; events core +0.10% (overlap, B/op -6.21%); events dynamics
 Tests: pass (suite totals 2/1103/1060/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 560297 valid, 0 differences
 Notes: measured with 5 rounds from the start.
 Rejected because: native CorpusBench.fromStringToEvents, name=cgmes-dynamics.yml slower 0.9250629443278849.
+The one slower benchmark was slower in all three runs of round 3a and 3b (-4.5%, -5.7%, -7.5%), so it is real and not noise, although it allocates 6% less. The cause is not known; the garbage collector choosing its heap size and moments differently would fit, and was not checked.
