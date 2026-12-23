@@ -1,0 +1,22 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+index 8235255..b904a0c 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+@@ -316,13 +316,15 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
+             openBlockMapping(queue)
+           }
+           in.skipCharacter() // skip
+-          val mappingValueToken = new Token(MappingValue, in.range)
++          // the key token that goes in front of the key has the same range, after the `:`
++          val range             = in.range
++          val mappingValueToken = new Token(MappingValue, range)
+           if (explicitValue) allowCompactCollection()
+           else if (ctx.hasSimpleKey) {
+             val index  = ctx.simpleKeyIndex
+             val column = ctx.simpleKeyColumn
+             ctx.takeSimpleKey()
+-            queue.insert(index, new Token(MappingKey, in.range))
++            queue.insert(index, new Token(MappingKey, range))
+             if (ctx.isInBlockCollection && ctx.indent < column) {
+               val keyStart = ctx.simpleKeyStart
+               if (keyStart.startLine == documentStartLine) {

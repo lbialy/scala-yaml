@@ -16,6 +16,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E7 give the scanner a plain array queue for its tokens | ACCEPTED 43de161 | +2.79% | +3.44% |
 | E8 copy runs of characters in quoted scalars | ACCEPTED 19d4dc1 | +7.81% | +3.40% |
 | E9 split scanTokens into a method per kind of token | REJECTED | +2.55% | -1.03% |
+| E10 share one range between the key and the value token of an entry | REJECTED | +2.15% | +4.07% |
 
 ### Position against the targets
 
@@ -129,3 +130,12 @@ JVM:    score +2.55%; events core -3.03% (overlap, B/op +0.04%); events dynamics
 Native: score -1.03%; events core -1.64% (overlap, B/op +0.00%); events dynamics -2.18% (overlap, B/op +0.00%); events TC57 -0.96% (overlap, B/op +0.00%); node core -0.35% (overlap, B/op +0.00%); node dynamics -0.75% (overlap, B/op +0.00%); node TC57 -0.31% (overlap, B/op +0.00%)
 Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
 Notes: code movement only. Borderline in 3 rounds (JVM +3.28%, Native -1.06%), so measured again with 5 rounds; decided on that run: Native is below the -0.5% limit, and on the JVM only one benchmark is clearly faster.
+
+## E10 — Share one range between the key and the value token of an entry — REJECTED
+Hypothesis: every mapping entry allocates two equal `Range`s (40 bytes each on the JVM), for `MappingKey` and `MappingValue`.
+Change: `Tokenizer.scala`, `scanValueIndicator`.
+JVM:    score +2.15%; events core +1.45% (overlap, B/op -5.89%); events dynamics +2.18% (overlap, B/op -5.94%); events TC57 +1.79% (overlap, B/op -6.06%); node core +1.43% (overlap, B/op -4.94%); node dynamics +1.53% (overlap, B/op -5.02%); node TC57 +4.53% (faster, B/op -5.10%)
+Native: score +4.07%; events core +2.38% (overlap, B/op -6.21%); events dynamics -5.74% (slower, B/op -6.38%); events TC57 +14.76% (faster, B/op -6.46%); node core +2.73% (overlap, B/op -4.92%); node dynamics -0.96% (overlap, B/op -5.09%); node TC57 +12.74% (faster, B/op -5.12%)
+Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
+Notes: rejected for one benchmark, Native events cgmes-dynamics, which is slower in both runs although it allocates 6% less; everything else is even or faster. The other corpus files gain 12-15% on Native, so this looks like a change of code or heap layout rather than more work, but the rule is the rule. E15 removes these ranges in another way.
+First run, 3 rounds: JVM +3.08%, Native +4.45% (native CorpusBench.fromStringToEvents, name=cgmes-dynamics.yml slower 0.9550664130706421); measured again with 5 rounds, which decides.
