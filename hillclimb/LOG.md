@@ -34,6 +34,7 @@ Reference: `1778aced` (before batch 1). It builds with this harness on both plat
 |---|---|---|
 | start (E1, 5986e81), 2 rounds | +10.65% | +11.39% |
 | E7 (43de161), 2 rounds | +67.73% (+74 / +60 / +53 / +59 / +84 / +79) | +76.50% (+72 / +88 / +57 / +68 / +91 / +87) |
+| E23 (0087916), 2 rounds | +123.96% (+101 / +97 / +107 / +110 / +163 / +178) | +137.15% (+118 / +135 / +124 / +109 / +155 / +191) |
 
 In brackets: events core / dynamics / TC57, node core / dynamics / TC57, in percent.
 
@@ -234,3 +235,11 @@ Native: score +4.35%; events core -2.05% (overlap, B/op +0.00%); events dynamics
 Tests: pass (suite totals 2/1118/1075/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559609 valid, 0 differences
 Notes: only the node benchmarks can gain; events are untouched.
 This is E14 again on a new base. E14 gained 33% / 26% on node TC57, but was rejected for Native events -2.3%; it adds one method to the parser and does not change the code that `events` runs, and such a shift is as large as that of Native A against A (-2.35%). So the question was whether it stays on another base. This run decides; the patch is not tried a third time.
+
+## Checkpoint after E23 (11 accepted)
+`sbt '++2.13.18 core/test' coreJS/test`: pass (1034/991 tests). `perf/gate.sh --profile gate`: GATE PASS (261s). Position against the targets: JVM +123.96%, Native +137.15%.
+Against the previous checkpoint (19d4dc1), 1 round, short settings:
+- JVM ParsingBench +6.92% (Events docker-compose +16.8, Events geo -3.3, Node docker-compose +18.3, Node geo +0.0, Struct docker-compose +12.3, Struct geo -0.5)
+- JVM ComposeBench -5.07% (Node TC57CIM -3.3, Node cgmes-core -3.8, Node cgmes-dynamics -8.0) **<-3%: to explain**
+- Native ParsingBench +10.54% (Events docker-compose +25.2, Events geo +13.1, Node docker-compose +17.5, Node geo +2.8, Struct docker-compose +11.2, Struct geo -4.1)
+- Native ComposeBench +23.30% (Node TC57CIM +34.1, Node cgmes-core -6.8, Node cgmes-dynamics +50.0)
