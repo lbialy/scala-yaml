@@ -22,6 +22,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E14 compose the events while they are parsed (from open/) | REJECTED | +9.57% | +3.24% |
 | E15 keep the scanned tokens as kinds and positions, without an object each (from open/) | REJECTED | +1.75% | +12.17% |
 | E10 share one range between the key and the value token of an entry, measured again | REJECTED | +3.02% | +0.78% |
+| E22 keep the scanned tokens in arrays, and scan each kind of token in a method of its own | ACCEPTED 2207d9e | +4.24% | +6.93% |
 
 ### Position against the targets
 
@@ -205,3 +206,11 @@ Tests: pass (suite totals 2/1103/1060/9; yaml-test-suite 402/402); fuzzing again
 Notes: measured with 5 rounds from the start.
 Rejected because: native CorpusBench.fromStringToEvents, name=cgmes-dynamics.yml slower 0.9250629443278849.
 The one slower benchmark was slower in all three runs of round 3a and 3b (-4.5%, -5.7%, -7.5%), so it is real and not noise, although it allocates 6% less. The cause is not known; the garbage collector choosing its heap size and moments differently would fit, and was not checked.
+
+## E22 — Keep the scanned tokens in arrays, and scan each kind of token in a method of its own — ACCEPTED 2207d9e
+Hypothesis: E15 (token queue as arrays) allocates 24-32% less and gains 12% on Native, but lost 3-5% on JVM events. It makes `scanTokens` larger still, and C2 stops inlining when that method has grown too large (see the profile note before E13), so the calls for the common tokens stay calls. Together with the split of E9 the saving should show on the JVM too.
+Change: E15 (`TokenQueue.scala`, `ParserImpl.scala`, `Tokenizer.scala`, `TokenizerContext.scala`, `TokenQueueSuite`) and in `Tokenizer.scala` one method each for the plain scalar, `:`, `?`, `-`, `...` and directives; the order of the checks is unchanged.
+JVM:    score +4.24%; events core +2.46% (overlap, B/op -28.02%); events dynamics -1.48% (slower, B/op -27.92%); events TC57 -1.31% (overlap, B/op -28.37%); node core +2.64% (overlap, B/op -23.36%); node dynamics +7.86% (faster, B/op -23.62%); node TC57 +16.36% (faster, B/op -23.93%)
+Native: score +6.93%; events core -0.93% (overlap, B/op -31.34%); events dynamics -1.81% (overlap, B/op -31.41%); events TC57 +14.64% (faster, B/op -32.13%); node core +3.46% (faster, B/op -24.81%); node dynamics +7.64% (faster, B/op -25.07%); node TC57 +20.34% (faster, B/op -25.49%)
+Tests: pass (suite totals 2/1103/1060/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559011 valid, 0 differences
+Notes: E15 and E9 combined; both were rejected on their own.
