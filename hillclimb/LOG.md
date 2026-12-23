@@ -17,6 +17,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E8 copy runs of characters in quoted scalars | ACCEPTED 19d4dc1 | +7.81% | +3.40% |
 | E9 split scanTokens into a method per kind of token | REJECTED | +2.55% | -1.03% |
 | E10 share one range between the key and the value token of an entry | REJECTED | +2.15% | +4.07% |
+| E11 allocate nothing for an escape sequence that is valid | REJECTED | -0.40% | +0.56% |
 
 ### Position against the targets
 
@@ -139,3 +140,11 @@ Native: score +4.07%; events core +2.38% (overlap, B/op -6.21%); events dynamics
 Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
 Notes: rejected for one benchmark, Native events cgmes-dynamics, which is slower in both runs although it allocates 6% less; everything else is even or faster. The other corpus files gain 12-15% on Native, so this looks like a change of code or heap layout rather than more work, but the rule is the rule. E15 removes these ranges in another way.
 First run, 3 rounds: JVM +3.08%, Native +4.45% (native CorpusBench.fromStringToEvents, name=cgmes-dynamics.yml slower 0.9550664130706421); measured again with 5 rounds, which decides.
+
+## E11 — Allocate nothing for an escape sequence that is valid — REJECTED
+Hypothesis: the corpus has an escape on nearly every line of its double-quoted descriptions (`\u2019`, `\r\n`, `\ `), and each allocates a `Range`.
+Change: `Tokenizer.scala`: `readEscape` moves the cursor after its checks; `hexEscape` replaces the local function.
+JVM:    score -0.40%; events core +0.32% (overlap, B/op -0.28%); events dynamics -2.23% (overlap, B/op -0.02%); events TC57 +1.18% (overlap, B/op -0.82%); node core -2.19% (overlap, B/op -0.13%); node dynamics +0.19% (overlap, B/op -0.13%); node TC57 +0.40% (overlap, B/op -0.74%)
+Native: score +0.56%; events core +0.81% (overlap, B/op -0.00%); events dynamics +0.43% (overlap, B/op -0.00%); events TC57 -1.18% (overlap, B/op +0.00%); node core +0.33% (overlap, B/op -0.00%); node dynamics +1.47% (overlap, B/op -0.00%); node TC57 +1.54% (overlap, B/op -0.00%)
+Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
+Notes: rejected because no benchmark is clearly faster on either platform. The last experiment: the maintainer asked to stop while it was measured.

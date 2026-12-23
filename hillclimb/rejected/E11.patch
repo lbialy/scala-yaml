@@ -1,0 +1,79 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+index 8235255..924b413 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+@@ -1113,32 +1113,24 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
+   /**
+    * An escape sequence of a double-quoted scalar (YAML 1.2.2, 5.7). The cursor is on the
+    * backslash; the character it stands for is appended to `sb`. Anything else after the backslash
+-   * is an error.
++   * is an error, reported at the backslash: the cursor moves only after every check.
+    */
+   private def readEscape(sb: java.lang.StringBuilder): Unit = {
+-    val start = in.range
+-    val e     = in.peek(1)
+-    def hex(digits: Int): Int = {
+-      var code = 0
+-      var i    = 0
+-      while (i < digits) {
+-        val h = hexValue(in.peek(2 + i))
+-        if (h < 0) throw ScannerError.from(start, "Invalid hexadecimal escape sequence")
+-        code = (code << 4) | h
+-        i += 1
+-      }
+-      in.skipN(2 + digits)
+-      code
+-    }
++    val e = in.peek(1)
+     e match {
+-      case 'x' => sb.append(hex(2).toChar)
+-      case 'u' => sb.append(hex(4).toChar) // a surrogate pair is written as two escapes
++      case 'x' =>
++        sb.append(hexEscape(2).toChar)
++        in.skipInLine(4)
++      case 'u' => // a surrogate pair is written as two escapes
++        sb.append(hexEscape(4).toChar)
++        in.skipInLine(6)
+       case 'U' =>
+-        val code = hex(8)
++        val code = hexEscape(8)
+         if (code > 0x10ffff || code >= 0xd800 && code <= 0xdfff) {
+-          throw ScannerError.from(start, "Invalid Unicode code point in an escape sequence")
++          throw ScannerError.from(in.range, "Invalid Unicode code point in an escape sequence")
+         }
+         sb.appendCodePoint(code)
++        in.skipInLine(10)
+       case _ =>
+         val c = e match {
+           case '0'  => '\u0000'
+@@ -1159,14 +1151,27 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
+           case '_'  => '\u00a0'
+           case 'L'  => '\u2028'
+           case 'P'  => '\u2029'
+-          case EOF  => throw ScannerError.from(start, "Unterminated double quoted scalar")
+-          case _    => throw ScannerError.from(start, s"Invalid escape sequence \\${e.toChar}")
++          case EOF  => throw ScannerError.from(in.range, "Unterminated double quoted scalar")
++          case _    => throw ScannerError.from(in.range, s"Invalid escape sequence \\${e.toChar}")
+         }
+-        in.skipN(2)
++        in.skipInLine(2)
+         sb.append(c)
+     }
+   }
+ 
++  // the number written with the `digits` hexadecimal digits after the `\\x`, `\\u` or `\\U` at the cursor
++  private def hexEscape(digits: Int): Int = {
++    var code = 0
++    var i    = 0
++    while (i < digits) {
++      val h = hexValue(in.peek(2 + i))
++      if (h < 0) throw ScannerError.from(in.range, "Invalid hexadecimal escape sequence")
++      code = (code << 4) | h
++      i += 1
++    }
++    code
++  }
++
+   /**
+    * Flow line folding (YAML 1.2.2, 6.5) of single-quoted and double-quoted scalars. The cursor is
+    * on a line break inside the scalar. The white space that ended the line is dropped from `sb` (but not below `trimFloor`: what an escape produced stays), the break
