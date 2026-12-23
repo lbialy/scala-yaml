@@ -151,3 +151,14 @@ Notes: rejected because no benchmark is clearly faster on either platform. The l
 
 ## Stopped after E11 (7 accepted, 4 rejected)
 The maintainer asked to stop. `sbt '++2.13.18 core/test' coreJS/test`: pass (1019 and 976 tests). The gate and the 3-round measurement of the targets were skipped as told; the last ones are those of the checkpoint after E7. E12 to E21 are unmeasured patches in `hillclimb/open/`. Summary: `hillclimb/REPORT.md`.
+
+# Round 3b
+
+Session start (2026-12-23): full benchmarks and full gate of the E8 code: JVM +71.31%, Native +74.83% against 1778aced, gate PASS (`BENCH-FULL.md`). The fuzzer was lost with `/tmp`; it is now `hillclimb/fuzz/` (0 differences in 1.5M inputs against 5986e81; against 9e68cbc, which lacks later features, it reports differences at once, as it should).
+
+## Profile note before E13: slow JVM forks
+`BENCH-FULL.md` has one fork of events cgmes-dynamics at half speed (114 ops/s against about 240). 40 short forks (5+2 iterations, with C2 compilation logs) gave 37 at 235-251 ops/s and three at 198, 229 and 230.
+- Those three are exactly the forks whose final compilation of `scanTokens` is 47-56 KB; the other 37 have 28-30 KB.
+- In the 198 fork C2 inlined `scanPlainScalar` into `scanTokens` (2,150 bytes of bytecode by itself), reached `DesiredMethodLimit`, and left the calls behind it, such as `appendKeyToken`, `rangeFrom` and `Token.<init>`, as real calls. In the fast fork examined, `scanPlainScalar` was already compiled on its own and stayed a call.
+- The half-speed case did not come up in 40 forks, so that the same mechanism explains it is likely but not shown.
+- Consequence: a JVM round is one fork and has roughly a 1 in 13 chance of being 5-20% slow. A smaller `scanTokens` should remove this. E9 was such a split (JVM +2.55%, rejected for Native -1.03%, which is below the Native noise); a variant is worth another try after E13 to E16, which change the same methods.
