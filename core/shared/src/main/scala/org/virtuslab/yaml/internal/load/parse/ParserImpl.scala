@@ -4,11 +4,10 @@ import scala.collection.mutable
 import scala.util.control.NonFatal
 import org.virtuslab.yaml.{ComposerError, ParseSettings, ScannerError}
 import org.virtuslab.yaml.internal.load.NestingLimit
-import org.virtuslab.yaml.{CoreSchemaTag, CustomTag, ParseError, Tag, YamlError}
+import org.virtuslab.yaml.{CoreSchemaTag, CustomTag, ParseError, Range, Tag, YamlError}
 import org.virtuslab.yaml.internal.load.TagValue
 import org.virtuslab.yaml.internal.load.reader.Tokenizer
 import org.virtuslab.yaml.internal.load.reader.token.ScalarStyle
-import org.virtuslab.yaml.internal.load.reader.token.Token
 import org.virtuslab.yaml.internal.load.reader.token.TokenKind
 
 import scala.annotation.switch
@@ -159,16 +158,27 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
       }
     }
 
-  // a collection starts at `token`
-  private def openCollection(token: Token): Unit = {
+  // the start event of a collection
+  private def openCollection(start: EventKind, range: Range): Event = {
     depth += 1
-    if (depth > maxDepth) throw ScannerError.from(token.range, NestingLimit.message(maxDepth))
+    if (depth > maxDepth) throw ScannerError.from(range, NestingLimit.message(maxDepth))
+    Event(start, range)
   }
 
-  private def endCollection(kind: EventKind, token: Token): Event = {
+  private def endCollection(end: EventKind, range: Range): Event = {
     depth -= 1
-    Event(kind, token.range)
+    Event(end, range)
   }
+
+  // takes the next token, of which only the range is still needed
+  private def takeRange(): Range = {
+    val range = in.headRange
+    in.skipToken()
+    range
+  }
+
+  private def expected(what: TokenKind): ParseError = ParseError.from(what, in.peekTokenUnsafe())
+  private def expected(what: String): ParseError    = ParseError.from(what, in.peekTokenUnsafe())
 
   def getEvents(): Either[YamlError, List[Event]] =
     try {
@@ -202,62 +212,57 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
   }
 
   // Nothing may follow the last document: `[a] ]` is not a document and a stray token.
-  private def parseStreamEnd(token: Token) =
-    if (token.kind eq TokenKind.StreamEnd) {
-      if (directivesPending) throw ParseError.from(TokenKind.DocumentStart, token)
-      Event(EventKind.StreamEnd, token.range)
-    } else throw ParseError.from(TokenKind.StreamEnd, token)
+  private def parseStreamEnd(kind: TokenKind) =
+    if (kind eq TokenKind.StreamEnd) {
+      if (directivesPending) throw expected(TokenKind.DocumentStart)
+      Event(EventKind.StreamEnd, in.headRange)
+    } else throw expected(TokenKind.StreamEnd)
 
-  private def parseStreamStart(token: Token) = {
+  private def parseStreamStart() = {
     productions.push(ParseStreamEnd)
     productions.push(ParseDocumentStartOpt)
-    Event(EventKind.StreamStart, token.range)
+    Event(EventKind.StreamStart, in.headRange)
   }
 
-  private def parseDocumentStart(token: Token) = {
-    if (directivesPending && (token.kind ne TokenKind.DocumentStart)) {
-      throw ParseError.from(TokenKind.DocumentStart, token)
+  private def parseDocumentStart(kind: TokenKind) = {
+    if (directivesPending && (kind ne TokenKind.DocumentStart)) {
+      throw expected(TokenKind.DocumentStart)
     }
     directivesPending = false
     yamlDirectiveSeen = false
     documents += 1
     productions.push(ParseDocumentEnd)
     productions.push(ParseNode)
-    Event(
-      new EventKind.DocumentStart(explicit = {
-        (token.kind eq TokenKind.DocumentStart) && {
-          in.popToken()
-          true
-        }
-      }),
-      token.range
-    )
+    val explicit = kind eq TokenKind.DocumentStart
+    val range    = in.headRange
+    if (explicit) in.skipToken()
+    Event(new EventKind.DocumentStart(explicit), range)
   }
 
-  private def parseDocumentStartOpt(token: Token) = {
-    token.kind match {
+  private def parseDocumentStartOpt(kind: TokenKind) = {
+    kind match {
       case _: TokenKind.TagDirective | _: TokenKind.Directive
           if documents > 0 && !lastEndedExplicit =>
         // a directive after a document needs the `...` that ends it first
-        throw ParseError.from(TokenKind.DocumentEnd, token)
+        throw expected(TokenKind.DocumentEnd)
       case td: TokenKind.TagDirective =>
         if (!tagHandlesSeen.add(td.handle.value)) {
-          throw ParseError.from("A single %TAG directive for each handle", token)
+          throw expected("A single %TAG directive for each handle")
         }
         directives.update(td.handle.value, td.prefix.value)
         directivesPending = true
-        in.popToken()
+        in.skipToken()
         productions.push(ParseDocumentStartOpt) // call self once again
       case d: TokenKind.Directive =>
         if (d.name == "YAML") {
-          if (yamlDirectiveSeen) throw ParseError.from("A single %YAML directive", token)
+          if (yamlDirectiveSeen) throw expected("A single %YAML directive")
           yamlDirectiveSeen = true
         }
         directivesPending = true
-        in.popToken()
+        in.skipToken()
         productions.push(ParseDocumentStartOpt) // call self once again
       case _: TokenKind.DocumentEnd.type => // document end marker without preceding document
-        in.popToken()
+        in.skipToken()
         productions.push(ParseDocumentStartOpt) // call self once again
       case _: TokenKind.DocumentStart.type =>
         productions.push(ParseDocumentStartOpt)
@@ -266,7 +271,7 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
           _: TokenKind.FlowMappingStart.type | _: TokenKind.FlowSequenceStart.type |
           _: TokenKind.Anchor | _: TokenKind.Tag =>
         if (documents > 0 && !lastEndedExplicit)
-          throw ParseError.from(TokenKind.DocumentStart, token)
+          throw expected(TokenKind.DocumentStart)
         productions.push(ParseDocumentStartOpt)
         productions.push(ParseDocumentStart)
       case _ =>
@@ -274,90 +279,82 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
     getNextEventImpl()
   }
 
-  private def parseDocumentEnd(token: Token) = {
+  private def parseDocumentEnd(kind: TokenKind) = {
     clearDirectives()
-    lastEndedExplicit = token.kind eq TokenKind.DocumentEnd
-    Event(
-      EventKind.DocumentEnd(explicit = {
-        (token.kind eq TokenKind.DocumentEnd) && {
-          in.popToken()
-          true
-        }
-      }),
-      token.range
-    )
+    lastEndedExplicit = kind eq TokenKind.DocumentEnd
+    val explicit = kind eq TokenKind.DocumentEnd
+    val range    = in.headRange
+    if (explicit) in.skipToken()
+    Event(new EventKind.DocumentEnd(explicit), range)
   }
 
-  private def parseMappingEnd(token: Token) =
-    if (token.kind eq TokenKind.BlockEnd) {
-      in.popToken()
-      endCollection(EventKind.MappingEnd, token)
-    } else throw ParseError.from(TokenKind.BlockEnd, token)
+  private def parseMappingEnd(kind: TokenKind) =
+    if (kind eq TokenKind.BlockEnd) {
+      endCollection(EventKind.MappingEnd, takeRange())
+    } else throw expected(TokenKind.BlockEnd)
 
-  private def parseMappingEntry(token: Token) =
-    if (token.kind eq TokenKind.MappingKey) {
-      in.popToken()
+  private def parseMappingEntry(kind: TokenKind) =
+    if (kind eq TokenKind.MappingKey) {
+      in.skipToken()
       // the key is any node: only an explicit key (`? `) can be a block collection
       productions.push(ParseMappingEntryOpt)
       productions.push(ParseMappingValue)
-      parseMappingEntryNode(in.peekTokenUnsafe())
-    } else if (token.kind eq TokenKind.MappingValue) {
+      parseMappingEntryNode(in.peekKind())
+    } else if (kind eq TokenKind.MappingValue) {
       // an empty key: `: a`
       productions.push(ParseMappingEntryOpt)
       productions.push(ParseMappingValue)
-      Event(new EventKind.Scalar(""), token.range)
-    } else throw ParseError.from(TokenKind.MappingKey, token)
+      Event(new EventKind.Scalar(""), in.headRange)
+    } else throw expected(TokenKind.MappingKey)
 
-  private def parseMappingValue(token: Token) =
-    if (token.kind eq TokenKind.MappingValue) {
-      in.popToken()
-      parseMappingEntryNode(in.peekTokenUnsafe())
-    } else if ((token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.BlockEnd)) {
+  private def parseMappingValue(kind: TokenKind) =
+    if (kind eq TokenKind.MappingValue) {
+      in.skipToken()
+      parseMappingEntryNode(in.peekKind())
+    } else if ((kind eq TokenKind.MappingKey) || (kind eq TokenKind.BlockEnd)) {
       // an explicit key without a value: `? a`
-      Event(new EventKind.Scalar(""), token.range)
-    } else throw ParseError.from(TokenKind.MappingValue, token)
+      Event(new EventKind.Scalar(""), in.headRange)
+    } else throw expected(TokenKind.MappingValue)
 
   // The key (after `?`) and the value of a mapping entry may be a block sequence at the
   // indentation of the mapping, which has no start token of its own; an anchor or a tag may come
   // before it.
-  private def parseMappingEntryNode(token: Token) =
-    parseNode(token, indentlessSequence = true)
+  private def parseMappingEntryNode(kind: TokenKind) =
+    parseNode(kind, indentlessSequence = true)
 
-  private def parseMappingSequenceEnd(token: Token) =
-    endCollection(EventKind.SequenceEnd, token)
+  private def parseMappingSequenceEnd() =
+    endCollection(EventKind.SequenceEnd, in.headRange)
 
-  private def parseMappingEntryOpt(token: Token) = {
-    if ((token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.MappingValue)) {
-      parseMappingEntry(token)
+  private def parseMappingEntryOpt(kind: TokenKind) = {
+    if ((kind eq TokenKind.MappingKey) || (kind eq TokenKind.MappingValue)) {
+      parseMappingEntry(kind)
     } else getNextEventImpl()
   }
 
-  private def parseSequenceEnd(token: Token) =
-    if (token.kind eq TokenKind.BlockEnd) {
-      in.popToken()
-      endCollection(EventKind.SequenceEnd, token)
-    } else throw ParseError.from(TokenKind.BlockEnd, token)
+  private def parseSequenceEnd(kind: TokenKind) =
+    if (kind eq TokenKind.BlockEnd) {
+      endCollection(EventKind.SequenceEnd, takeRange())
+    } else throw expected(TokenKind.BlockEnd)
 
-  private def parseSequenceEntry(token: Token) =
-    if (token.kind eq TokenKind.SequenceValue) {
-      in.popToken()
+  private def parseSequenceEntry(kind: TokenKind) =
+    if (kind eq TokenKind.SequenceValue) {
+      in.skipToken()
       productions.push(ParseSequenceEntryOpt)
-      parseNode(in.peekTokenUnsafe())
-    } else throw ParseError.from(TokenKind.SequenceValue, token)
+      parseNode(in.peekKind())
+    } else throw expected(TokenKind.SequenceValue)
 
-  private def parseSequenceEntryOpt(token: Token) =
-    if (token.kind eq TokenKind.SequenceValue) parseSequenceEntry(token)
+  private def parseSequenceEntryOpt(kind: TokenKind) =
+    if (kind eq TokenKind.SequenceValue) parseSequenceEntry(kind)
     else getNextEventImpl()
 
-  private def parseFlowMappingEnd(token: Token) =
-    if (token.kind eq TokenKind.FlowMappingEnd) {
-      in.popToken()
-      endCollection(EventKind.MappingEnd, token)
-    } else throw ParseError.from(TokenKind.FlowMappingEnd, token)
+  private def parseFlowMappingEnd(kind: TokenKind) =
+    if (kind eq TokenKind.FlowMappingEnd) {
+      endCollection(EventKind.MappingEnd, takeRange())
+    } else throw expected(TokenKind.FlowMappingEnd)
 
-  // `token` starts a node inside a flow collection
-  private def startsFlowNode(token: Token): Boolean =
-    token.kind match {
+  // `kind` starts a node inside a flow collection
+  private def startsFlowNode(kind: TokenKind): Boolean =
+    kind match {
       case _: TokenKind.Scalar | _: TokenKind.Alias | _: TokenKind.Anchor | _: TokenKind.Tag |
           TokenKind.FlowMappingStart | TokenKind.FlowSequenceStart =>
         true
@@ -366,64 +363,62 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
 
   // An entry of a flow mapping: `key: value`, `? key : value`, or one with the key, the value or
   // (after a `?`) both left out.
-  private def parseFlowMappingEntryOpt(token: Token) =
+  private def parseFlowMappingEntryOpt(kind: TokenKind) =
     if (
-      (token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.MappingValue) ||
-      startsFlowNode(token)
+      (kind eq TokenKind.MappingKey) || (kind eq TokenKind.MappingValue) ||
+      startsFlowNode(kind)
     ) {
       productions.push(ParseFlowMappingComma)
       productions.push(ParseFlowMappingValue)
-      parseFlowKey(token)
+      parseFlowKey(kind)
     } else getNextEventImpl()
 
-  private def parseFlowKey(token: Token) =
+  private def parseFlowKey(kind: TokenKind) =
     parseFlowNode(
-      if (token.kind eq TokenKind.MappingKey) {
-        in.popToken()
-        in.peekTokenUnsafe()
-      } else token
+      if (kind eq TokenKind.MappingKey) {
+        in.skipToken()
+        in.peekKind()
+      } else kind
     )
 
   // the value of an entry, which may be left out before a `,` or before the end of the collection
-  private def parseFlowValue(token: Token, end: TokenKind) =
-    if (token.kind eq TokenKind.MappingValue) {
-      in.popToken()
-      parseFlowNode(in.peekTokenUnsafe())
-    } else if ((token.kind eq TokenKind.Comma) || (token.kind eq end))
-      Event(new EventKind.Scalar(""), token.range)
-    else throw ParseError.from(TokenKind.MappingValue, token)
+  private def parseFlowValue(kind: TokenKind, end: TokenKind) =
+    if (kind eq TokenKind.MappingValue) {
+      in.skipToken()
+      parseFlowNode(in.peekKind())
+    } else if ((kind eq TokenKind.Comma) || (kind eq end))
+      Event(new EventKind.Scalar(""), in.headRange)
+    else throw expected(TokenKind.MappingValue)
 
-  private def parseFlowMappingComma(token: Token) = {
-    if (token.kind eq TokenKind.Comma) {
-      in.popToken()
+  private def parseFlowMappingComma(kind: TokenKind) = {
+    if (kind eq TokenKind.Comma) {
+      in.skipToken()
       productions.push(ParseFlowMappingEntryOpt)
     }
     getNextEventImpl()
   }
 
-  private def parseFlowSeqEnd(token: Token) =
-    if (token.kind eq TokenKind.FlowSequenceEnd) {
-      in.popToken()
-      endCollection(EventKind.SequenceEnd, token)
-    } else throw ParseError.from(TokenKind.FlowSequenceEnd, token)
+  private def parseFlowSeqEnd(kind: TokenKind) =
+    if (kind eq TokenKind.FlowSequenceEnd) {
+      endCollection(EventKind.SequenceEnd, takeRange())
+    } else throw expected(TokenKind.FlowSequenceEnd)
 
   // An entry of a flow sequence: a node, or a single pair, which is a mapping of its own.
-  private def parseFlowSeqEntryOpt(token: Token) =
-    if ((token.kind eq TokenKind.MappingKey) || (token.kind eq TokenKind.MappingValue)) {
+  private def parseFlowSeqEntryOpt(kind: TokenKind) =
+    if ((kind eq TokenKind.MappingKey) || (kind eq TokenKind.MappingValue)) {
       productions.push(ParseFlowSeqComma)
       productions.push(ParseFlowSeqPairEnd)
       productions.push(ParseFlowSeqPairValue)
       productions.push(ParseFlowSeqPairKey)
-      openCollection(token)
-      Event(new EventKind.MappingStart(flow = true), token.range)
-    } else if (startsFlowNode(token)) {
+      openCollection(new EventKind.MappingStart(flow = true), in.headRange)
+    } else if (startsFlowNode(kind)) {
       productions.push(ParseFlowSeqComma)
-      parseFlowNode(token)
+      parseFlowNode(kind)
     } else getNextEventImpl()
 
-  private def parseFlowSeqComma(token: Token) = {
-    if (token.kind eq TokenKind.Comma) {
-      in.popToken()
+  private def parseFlowSeqComma(kind: TokenKind) = {
+    if (kind eq TokenKind.Comma) {
+      in.skipToken()
       productions.push(ParseFlowSeqEntryOpt)
     }
     getNextEventImpl()
@@ -432,77 +427,66 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
   private def withHeader(metadata: NodeEventMetadata, header: Int): NodeEventMetadata =
     if (header == 0) metadata else metadata.withBlockHeader(header)
 
-  private def parseFlowNode(token: Token) =
-    parseNode(token, couldParseBlockCollection = false)
+  private def parseFlowNode(kind: TokenKind) =
+    parseNode(kind, couldParseBlockCollection = false)
 
   private def parseNode(
-      token: Token,
+      kind: TokenKind,
       couldParseBlockCollection: Boolean = true,
       indentlessSequence: Boolean = false
-  ): Event = token.kind match {
+  ): Event = kind match {
     case _: TokenKind.Anchor | _: TokenKind.Tag =>
-      parseNodeWithProperties(token, couldParseBlockCollection, indentlessSequence)
+      parseNodeWithProperties(kind, couldParseBlockCollection, indentlessSequence)
     case _ =>
-      parseContent(token, NodeEventMetadata.empty, couldParseBlockCollection, indentlessSequence)
+      parseContent(kind, NodeEventMetadata.empty, couldParseBlockCollection, indentlessSequence)
   }
 
   // a node without its anchor and tag, which are in `metadata`
   private def parseContent(
-      nextToken: Token,
+      kind: TokenKind,
       metadata: NodeEventMetadata,
       couldParseBlockCollection: Boolean,
       indentlessSequence: Boolean
   ): Event =
-    nextToken.kind match {
+    kind match {
       case a: TokenKind.Alias =>
-        checkBareAlias(metadata, nextToken)
-        in.popToken()
-        Event(new EventKind.Alias(new Anchor(a.value)), nextToken.range)
+        checkBareAlias(metadata)
+        Event(new EventKind.Alias(new Anchor(a.value)), takeRange())
       case _: TokenKind.MappingStart.type if couldParseBlockCollection =>
-        in.popToken()
         productions.push(ParseMappingEnd)
         productions.push(ParseMappingEntry)
-        openCollection(nextToken)
-        Event(new EventKind.MappingStart(metadata), nextToken.range)
+        openCollection(new EventKind.MappingStart(metadata), takeRange())
       case _: TokenKind.SequenceStart.type if couldParseBlockCollection =>
-        in.popToken()
         productions.push(ParseSequenceEnd)
         productions.push(ParseSequenceEntry)
-        openCollection(nextToken)
-        Event(new EventKind.SequenceStart(metadata), nextToken.range)
+        openCollection(new EventKind.SequenceStart(metadata), takeRange())
       case _: TokenKind.SequenceValue.type if indentlessSequence =>
         productions.push(ParseMappingSequenceEnd)
         productions.push(ParseSequenceEntry)
-        openCollection(nextToken)
-        Event(new EventKind.SequenceStart(metadata), nextToken.range)
+        openCollection(new EventKind.SequenceStart(metadata), in.headRange)
       case _: TokenKind.FlowMappingStart.type =>
-        in.popToken()
         productions.push(ParseFlowMappingEnd)
         productions.push(ParseFlowMappingEntryOpt)
-        openCollection(nextToken)
-        Event(new EventKind.MappingStart(metadata, flow = true), nextToken.range)
+        openCollection(new EventKind.MappingStart(metadata, flow = true), takeRange())
       case _: TokenKind.FlowSequenceStart.type =>
-        in.popToken()
         productions.push(ParseFlowSeqEnd)
         productions.push(ParseFlowSeqEntryOpt)
-        openCollection(nextToken)
-        Event(new EventKind.SequenceStart(metadata, flow = true), nextToken.range)
+        openCollection(new EventKind.SequenceStart(metadata, flow = true), takeRange())
       case s: TokenKind.Scalar =>
-        in.popToken()
         Event(
           new EventKind.Scalar(s.value, s.scalarStyle, withHeader(metadata, s.blockHeader)),
-          nextToken.range
+          takeRange()
         )
       case _ =>
         // An empty node keeps whatever tag/anchor the input gave it; the composer
         // resolves an untagged empty plain scalar to null.
-        Event(new EventKind.Scalar("", ScalarStyle.Plain, metadata), nextToken.range)
+        Event(new EventKind.Scalar("", ScalarStyle.Plain, metadata), in.headRange)
     }
 
   // an alias stands for the anchored node: it cannot have properties of its own (YAML 1.2.2, 7.1)
-  private def checkBareAlias(metadata: NodeEventMetadata, token: Token): Unit = {
-    if (metadata.anchor.isDefined) throw ParseError.from("Alias cannot have an anchor", token)
-    if (metadata.tag.isDefined) throw ParseError.from("Alias cannot have a tag", token)
+  private def checkBareAlias(metadata: NodeEventMetadata): Unit = {
+    if (metadata.anchor.isDefined) throw expected("Alias cannot have an anchor")
+    if (metadata.tag.isDefined) throw expected("Alias cannot have a tag")
   }
 
   // what a tag resolves to when it is a URI or a local tag
@@ -511,31 +495,30 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
 
   // a node that starts with an anchor or a tag
   private def parseNodeWithProperties(
-      first: Token,
+      first: TokenKind,
       couldParseBlockCollection: Boolean,
       indentlessSequence: Boolean
   ): Event = {
-    var token    = first
+    var kind     = first
     var metadata = NodeEventMetadata.empty
     var more     = true
-    while (more) token.kind match {
+    while (more) kind match {
       case a: TokenKind.Anchor =>
-        if (metadata.anchor.isDefined)
-          throw ParseError.from("A node cannot have two anchors", token)
-        in.popToken()
+        if (metadata.anchor.isDefined) throw expected("A node cannot have two anchors")
         metadata = metadata.withAnchor(new Anchor(a.value))
-        token = in.peekTokenUnsafe()
+        in.skipToken()
+        kind = in.peekKind()
       case t: TokenKind.Tag =>
-        if (metadata.tag.isDefined) throw ParseError.from("A node cannot have two tags", token)
-        in.popToken()
-        metadata = metadata.withTag(resolveTag(t.value, token))
-        token = in.peekTokenUnsafe()
+        if (metadata.tag.isDefined) throw expected("A node cannot have two tags")
+        metadata = metadata.withTag(resolveTag(t.value))
+        in.skipToken()
+        kind = in.peekKind()
       case _ => more = false
     }
-    parseContent(token, metadata, couldParseBlockCollection, indentlessSequence)
+    parseContent(kind, metadata, couldParseBlockCollection, indentlessSequence)
   }
 
-  private def resolveTag(tag: TagValue, token: Token): Tag = tag match {
+  private def resolveTag(tag: TagValue): Tag = tag match {
     // resolved by the composer; the events keep it, as test.event does
     case _: TagValue.NonSpecific.type => ParserImpl.nonSpecificTag
     case v: TagValue.Verbatim         => toTag(v.value)
@@ -543,37 +526,37 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
       val handleKey = s.handle.value
       directives.get(handleKey) match {
         case Some(prefix) => toTag(prefix.concat(s.rest))
-        case _            => throw ParseError.NoRegisteredTagDirective(handleKey, token)
+        case _ => throw ParseError.NoRegisteredTagDirective(handleKey, in.peekTokenUnsafe())
       }
   }
 
   private def getNextEventImpl(): Event = {
-    val token = in.peekTokenUnsafe()
+    val kind = in.peekKind()
     (productions.pop(): @switch) match {
-      case ParseStreamStart         => parseStreamStart(token)
-      case ParseStreamEnd           => parseStreamEnd(token)
-      case ParseDocumentStart       => parseDocumentStart(token)
-      case ParseDocumentEnd         => parseDocumentEnd(token)
-      case ParseDocumentStartOpt    => parseDocumentStartOpt(token)
-      case ParseNode                => parseNode(token)
-      case ParseMappingEnd          => parseMappingEnd(token)
-      case ParseMappingEntry        => parseMappingEntry(token)
-      case ParseMappingValue        => parseMappingValue(token)
-      case ParseMappingSequenceEnd  => parseMappingSequenceEnd(token)
-      case ParseMappingEntryOpt     => parseMappingEntryOpt(token)
-      case ParseSequenceEnd         => parseSequenceEnd(token)
-      case ParseSequenceEntry       => parseSequenceEntry(token)
-      case ParseSequenceEntryOpt    => parseSequenceEntryOpt(token)
-      case ParseFlowMappingEnd      => parseFlowMappingEnd(token)
-      case ParseFlowMappingEntryOpt => parseFlowMappingEntryOpt(token)
-      case ParseFlowMappingComma    => parseFlowMappingComma(token)
-      case ParseFlowMappingValue    => parseFlowValue(token, TokenKind.FlowMappingEnd)
-      case ParseFlowSeqEnd          => parseFlowSeqEnd(token)
-      case ParseFlowSeqEntryOpt     => parseFlowSeqEntryOpt(token)
-      case ParseFlowSeqComma        => parseFlowSeqComma(token)
-      case ParseFlowSeqPairKey      => parseFlowKey(token)
-      case ParseFlowSeqPairValue    => parseFlowValue(token, TokenKind.FlowSequenceEnd)
-      case ParseFlowSeqPairEnd      => endCollection(EventKind.MappingEnd, token)
+      case ParseStreamStart         => parseStreamStart()
+      case ParseStreamEnd           => parseStreamEnd(kind)
+      case ParseDocumentStart       => parseDocumentStart(kind)
+      case ParseDocumentEnd         => parseDocumentEnd(kind)
+      case ParseDocumentStartOpt    => parseDocumentStartOpt(kind)
+      case ParseNode                => parseNode(kind)
+      case ParseMappingEnd          => parseMappingEnd(kind)
+      case ParseMappingEntry        => parseMappingEntry(kind)
+      case ParseMappingValue        => parseMappingValue(kind)
+      case ParseMappingSequenceEnd  => parseMappingSequenceEnd()
+      case ParseMappingEntryOpt     => parseMappingEntryOpt(kind)
+      case ParseSequenceEnd         => parseSequenceEnd(kind)
+      case ParseSequenceEntry       => parseSequenceEntry(kind)
+      case ParseSequenceEntryOpt    => parseSequenceEntryOpt(kind)
+      case ParseFlowMappingEnd      => parseFlowMappingEnd(kind)
+      case ParseFlowMappingEntryOpt => parseFlowMappingEntryOpt(kind)
+      case ParseFlowMappingComma    => parseFlowMappingComma(kind)
+      case ParseFlowMappingValue    => parseFlowValue(kind, TokenKind.FlowMappingEnd)
+      case ParseFlowSeqEnd          => parseFlowSeqEnd(kind)
+      case ParseFlowSeqEntryOpt     => parseFlowSeqEntryOpt(kind)
+      case ParseFlowSeqComma        => parseFlowSeqComma(kind)
+      case ParseFlowSeqPairKey      => parseFlowKey(kind)
+      case ParseFlowSeqPairValue    => parseFlowValue(kind, TokenKind.FlowSequenceEnd)
+      case ParseFlowSeqPairEnd      => endCollection(EventKind.MappingEnd, in.headRange)
     }
   }
 }

@@ -2,13 +2,13 @@ package org.virtuslab.yaml.internal.load.reader
 
 import org.virtuslab.yaml.Range
 import org.virtuslab.yaml.ScannerError
-import org.virtuslab.yaml.internal.load.reader.token.Token
+import org.virtuslab.yaml.internal.load.reader.token.TokenKind
 import org.virtuslab.yaml.internal.load.reader.token.TokenKind._
 
 private[reader] final class TokenizerContext(reader: Reader) {
 
   /** Tokens scanned and not yet handed to the parser. */
-  val tokens = new TokenQueue
+  val tokens = new TokenQueue(reader)
 
   /** How many tokens were handed to the parser: `tokensParsed + i` numbers `tokens(i)`. */
   var tokensParsed = 0
@@ -143,6 +143,8 @@ private[reader] final class TokenizerContext(reader: Reader) {
 
   /** Range (without an end) of the first token of the last candidate at the current level. */
   def simpleKeyStart: Range = startOfKey(keyLevel)
+  def simpleKeyOffset: Int  = keyOffset(keyLevel)
+  def simpleKeyLine: Int    = keyLine(keyLevel)
   def simpleKeyColumn: Int  = keyColumn(keyLevel)
 
   /** Position in `tokens` of the first token of the candidate at the current level. */
@@ -191,11 +193,16 @@ private[reader] final class TokenizerContext(reader: Reader) {
       keyLevel -= 1
     }
 
-  def checkIndents(current: Int): List[Token] =
-    if (current < indent) {
+  /** Closes the block collections that are indented more than `current`. */
+  def closeBlocks(current: Int): Unit =
+    while (current < indent) {
       removeLastIndent()
-      new Token(BlockEnd, reader.range) :: checkIndents(current)
-    } else Nil
+      append(BlockEnd)
+    }
+
+  /** Appends a token at the cursor. */
+  def append(kind: TokenKind): Unit =
+    tokens.append(kind, reader.offset, reader.line, reader.column)
 
   def enterFlowSequence: Unit = {
     flowSequenceLevel += 1
@@ -228,13 +235,10 @@ private[reader] final class TokenizerContext(reader: Reader) {
 
   def isInBlockCollection: Boolean = !isInFlowCollection
 
-  def parseDocumentStart(indent: Int): List[Token] = {
+  /** Appends a `---` or `...`, which ends every block collection. */
+  def appendDocumentMarker(kind: TokenKind): Unit = {
     clearSimpleKeys()
-    checkIndents(-1) :+ new Token(DocumentStart, reader.range)
-  }
-
-  def parseDocumentEnd(): List[Token] = {
-    clearSimpleKeys()
-    checkIndents(-1) :+ new Token(DocumentEnd, reader.range)
+    closeBlocks(-1)
+    append(kind)
   }
 }
