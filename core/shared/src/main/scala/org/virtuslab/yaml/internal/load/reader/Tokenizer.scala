@@ -15,8 +15,6 @@ import org.virtuslab.yaml.internal.load.reader.token.TokenKind
 import org.virtuslab.yaml.internal.load.reader.token.TokenKind._
 import org.virtuslab.yaml.internal.load.reader.Chars.EOF
 
-import scala.collection.mutable
-
 trait Tokenizer {
   def peekToken(): Either[YamlError, Token]
 
@@ -115,24 +113,27 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
 
   private var documentStartLine = -1
 
-  override def peekToken(): Either[YamlError, Token] = {
-    val tokens = ctx.tokens
-    while (ctx.needMoreTokens()) {
-      try appendNextTokens(tokens)
-      catch {
-        case e: ScannerError => return new Left(e)
-      }
+  // the head of the queue once it may be handed out, until it is popped: the parser looks at a
+  // token several times
+  private var ready: Token = null
+
+  override def peekToken(): Either[YamlError, Token] =
+    try new Right(peekTokenUnsafe())
+    catch {
+      case e: ScannerError => new Left(e)
     }
-    new Right(tokens.apply(0))
-  }
 
   override def peekTokenUnsafe(): Token = {
-    val tokens = ctx.tokens
-    while (ctx.needMoreTokens()) appendNextTokens(tokens)
-    tokens.apply(0)
+    if (ready eq null) {
+      val tokens = ctx.tokens
+      while (ctx.needMoreTokens()) appendNextTokens(tokens)
+      ready = tokens.head
+    }
+    ready
   }
 
   override def popToken(): Token = {
+    ready = null
     ctx.tokensParsed += 1
     ctx.tokens.removeHead()
   }
@@ -142,7 +143,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
    * key is allowed here the token becomes the candidate, and no other token can until a `:` or a
    * new line. The range of the token starts where the token began.
    */
-  private def appendKeyToken(queue: mutable.ArrayDeque[Token], token: Token): Unit = {
+  private def appendKeyToken(queue: TokenQueue, token: Token): Unit = {
     if (ctx.allowSimpleKey) {
       val start = token.range
       ctx.saveSimpleKey(start.startOffset, start.startLine, start.startColumn)
@@ -151,7 +152,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
     queue.append(token)
   }
 
-  private def appendNextTokens(queue: mutable.ArrayDeque[Token]): Unit = {
+  private def appendNextTokens(queue: TokenQueue): Unit = {
     scanTokens(queue)
     if (comments && queue.nonEmpty) noteNodeEnd(queue.last)
   }
@@ -175,7 +176,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
       case _ =>
     }
 
-  private def scanTokens(queue: mutable.ArrayDeque[Token]): Unit = {
+  private def scanTokens(queue: TokenQueue): Unit = {
     skipUntilNextToken()
     ctx.dropStaleSimpleKeys()
     val closedBlockTokens = ctx.checkIndents(in.column)
@@ -382,9 +383,8 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
       case EOF =>
         ctx.clearSimpleKeys()
         ctx.allowSimpleKey = false
-        queue
-          .appendAll(ctx.checkIndents(-1))
-          .append(new Token(StreamEnd, in.range))
+        queue.appendAll(ctx.checkIndents(-1))
+        queue.append(new Token(StreamEnd, in.range))
       case c =>
         if (c == ':' && isValueIndicator) {
           val explicitValue = !ctx.hasSimpleKey && ctx.isInBlockCollection
@@ -592,7 +592,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
   }
 
   /** The cursor is on a `?` or a `:` that starts an entry: a deeper one starts a block mapping. */
-  private def openBlockMapping(queue: mutable.ArrayDeque[Token]): Unit =
+  private def openBlockMapping(queue: TokenQueue): Unit =
     if (ctx.indent < in.column) {
       if (in.line == documentStartLine) {
         throw ScannerError.from(

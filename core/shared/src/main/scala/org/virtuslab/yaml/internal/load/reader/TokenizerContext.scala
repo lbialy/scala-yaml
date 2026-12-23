@@ -1,7 +1,5 @@
 package org.virtuslab.yaml.internal.load.reader
 
-import scala.collection.mutable
-
 import org.virtuslab.yaml.Range
 import org.virtuslab.yaml.ScannerError
 import org.virtuslab.yaml.internal.load.reader.token.Token
@@ -10,7 +8,7 @@ import org.virtuslab.yaml.internal.load.reader.token.TokenKind._
 private[reader] final class TokenizerContext(reader: Reader) {
 
   /** Tokens scanned and not yet handed to the parser. */
-  val tokens = mutable.ArrayDeque.empty[Token]
+  val tokens = new TokenQueue
 
   /** How many tokens were handed to the parser: `tokensParsed + i` numbers `tokens(i)`. */
   var tokensParsed = 0
