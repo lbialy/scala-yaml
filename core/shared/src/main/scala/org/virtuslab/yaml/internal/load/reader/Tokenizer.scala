@@ -25,14 +25,20 @@ trait Tokenizer {
   def peekTokenUnsafe(): Token
   def popToken(): Token
 
+  /*
+   * The three methods below let the parser read a token without the Token object. The defaults go
+   * through `peekTokenUnsafe` and `popToken`, so other implementations of this trait keep compiling;
+   * StringTokenizer overrides all three.
+   */
+
   /** The kind of the next token; throws a ScannerError. */
-  private[yaml] def peekKind(): TokenKind
+  private[yaml] def peekKind(): TokenKind = peekTokenUnsafe().kind
 
   /** The range of the next token, which `peekKind` must have returned. */
-  private[yaml] def headRange: Range
+  private[yaml] def headRange: Range = peekTokenUnsafe().range
 
   /** Takes the next token, which `peekKind` must have returned. */
-  private[yaml] def skipToken(): Unit
+  private[yaml] def skipToken(): Unit = { popToken(); () }
 
   /**
    * The comments and blank lines the scanner has passed that are located before `offset`, in
