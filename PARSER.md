@@ -24,7 +24,7 @@ All under `core/shared/src/main/scala/org/virtuslab/yaml/internal/load/`.
 | Parser | `parse/ParserImpl.scala` | 454 | Table-free LL parser driven by an explicit stack of `Production`s. The grammar is in the comment at the top of the file. Resolves tag handles against `%TAG` directives. |
 | Composer | `compose/Composer.scala` | 174 | Recursive descent over the event `List`, builds `Node`s, resolves aliases through a `HashMap[Anchor, Node]`. |
 
-`parseYaml` runs the parser to completion (`getEvents()` returns a `List[Event]`), then composes. Nothing streams.
+`parseYaml` composes each event as the parser produces it (`compose/EventSource.scala`), then parses what is left of the input for its errors. `parseManyYamls`, and `parseYaml` with `MultipleDocuments.KeepLast`, run the parser to completion first (`getEvents()` returns a `List[Event]`).
 
 The printer (`internal/dump/`) is outside the scope of this document except where its output cannot be read back.
 
@@ -80,7 +80,7 @@ Scanner errors are exceptions converted to `Left` at `getEvents()`, which is fin
 
 ### 9. Batch-only, whole-input design
 
-`parseYaml` materializes every event as a `List[Event]` before composing. Every `Range` holds a reference to the input, which is split into a `Vector` of lines on first use, for error messages only. There is no way to parse from a `Reader`/`InputStream` or to stop after the first document. That is acceptable for config files but rules out large inputs.
+`parseYaml` composes while it parses and keeps no list of events; `parseManyYamls` still builds a `List[Event]` first. Every `Range` holds a reference to the input, which is split into a `Vector` of lines on first use, for error messages only. There is no way to parse from a `Reader`/`InputStream` or to stop after the first document. That is acceptable for config files but rules out large inputs.
 
 ### 10. Node equality includes positions
 

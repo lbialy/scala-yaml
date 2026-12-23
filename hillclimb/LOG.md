@@ -291,3 +291,6 @@ Native: score -13.55%; events core -13.21% (slower, B/op -12.92%); events dynami
 Tests: pass (suite totals 2/1121/1078/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 558581 valid, 0 differences
 Notes: node values may now share String objects, which nothing can observe except by reference comparison. The fuzzer also runs inputs over 4096 characters.  The last experiment: the maintainer asked to stop while it was measured.
 Rejected because: every benchmark is slower on both platforms, although 10-20% less is allocated. The look-up costs more than the short strings it saves. E21 needs this change and falls with it.
+
+## Stopped after E20 (round 3b: 4 accepted, 7 rejected)
+The maintainer asked to stop. The final code is `0087916` (E23). The checkpoint after E23 measured exactly this code: 2.13 and Scala.js tests pass, gate PASS, JVM +123.96% and Native +137.15% against 1778aced. The final gate and the 3-round measurement were skipped as told. E12 and E21 stay in `open/`, unmeasured. `PARSER.md` now says that `parseYaml` composes while it parses; that change belonged to E23. Summary: `hillclimb/REPORT.md`.
