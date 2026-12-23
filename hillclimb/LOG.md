@@ -14,6 +14,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E5 scan plain scalars in one loop with a local cursor | REJECTED | -1.72% | -4.75% |
 | E6 number the parser productions and drop the tuple per node | ACCEPTED 2ea6f47 | +11.08% | +7.60% |
 | E7 give the scanner a plain array queue for its tokens | ACCEPTED 43de161 | +2.79% | +3.44% |
+| E8 copy runs of characters in quoted scalars | ACCEPTED 19d4dc1 | +7.81% | +3.40% |
 
 ### Position against the targets
 
@@ -111,3 +112,11 @@ Notes: -
 
 ## Checkpoint after E7 (6 accepted)
 `sbt '++2.13.18 core/test' coreJS/test`: pass (1019 and 976 tests). `perf/gate.sh --profile gate`: PASS (295 s). Position against the targets: JVM +67.73%, Native +76.50%.
+
+## E8 — Copy runs of characters in quoted scalars — ACCEPTED 19d4dc1
+Hypothesis: the descriptions of the corpus are long double-quoted scalars, and every character costs a `peek`, a newline test, an `advance` with a printable test and a builder append.
+Change: `Tokenizer.scala`: `scanDoubleQuoted`, `scanSingleQuoted`, `quotedRunEnd` and `appendQuotedRun` replace the two closures in `scanTokens`.
+JVM:    score +7.81%; events core +15.96% (faster, B/op -0.38%); events dynamics -4.52% (overlap, B/op -0.27%); events TC57 +11.53% (faster, B/op -0.26%); node core +12.62% (faster, B/op -0.27%); node dynamics +2.79% (overlap, B/op -0.23%); node TC57 +9.87% (faster, B/op -0.27%)
+Native: score +3.40%; events core +6.06% (faster, B/op +0.03%); events dynamics +3.89% (faster, B/op -0.19%); events TC57 +3.38% (faster, B/op -0.39%); node core +6.01% (faster, B/op +0.02%); node dynamics +0.06% (overlap, B/op -0.15%); node TC57 +1.14% (overlap, B/op -0.31%)
+Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
+Notes: also takes two more cases out of `scanTokens`.
