@@ -1,0 +1,378 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+index 8235255..4d1e554 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/reader/Tokenizer.scala
+@@ -176,6 +176,10 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
+       case _ =>
+     }
+ 
++  /**
++   * Scans the next token (or tokens). It only finds out what comes: every token that takes more
++   * than a few lines has a method of its own, which keeps this one small for the JIT.
++   */
+   private def scanTokens(queue: TokenQueue): Unit = {
+     skipUntilNextToken()
+     ctx.dropStaleSimpleKeys()
+@@ -215,77 +219,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
+         val range = in.range
+         val tag   = new Tag(scanTag())
+         appendKeyToken(queue, new Token(tag, range))
+-      case '%' =>
+-        val range = in.range
+-        // a directive is a line of its own, before a document (YAML 1.2.2, 6.8)
+-        if (in.column != 0) {
+-          throw ScannerError.from(in.range, "'%' cannot start a token here, only a directive line")
+-        }
+-        in.skipCharacter() // skip %
+-        in.peek() match {
+-          case 'Y' if in.peekN(4) == "YAML" && !Chars.isNsChar(in.peek(4)) =>
+-            in.skipN(4)
+-            queue.append(new Token(scanYamlDirective(), range))
+-          case 'T' if in.peekN(3) == "TAG" && !Chars.isNsChar(in.peek(3)) =>
+-            in.skipN(3)
+-
+-            def parseTagHandle(): TagHandle =
+-              in.peek(1) match { // peeking next char!! current char is exclamation mark
+-                case ' ' | '\t' =>
+-                  in.skipCharacter() // skip exclamation mark
+-                  TagHandle.Primary
+-                case '!' =>
+-                  in.skipN(2) // skip both exclamation marks
+-                  TagHandle.Secondary
+-                case _ =>
+-                  val sb = new java.lang.StringBuilder
+-                  sb.append(in.read())
+-                  while ({
+-                    val c = in.peek()
+-                    Chars.isNsChar(c) && c != '!'
+-                  }) sb.append(in.read())
+-                  if (in.peek() != '!') {
+-                    throw ScannerError.from(
+-                      in.range,
+-                      "Tag handle in TAG directive lacks its end '!'"
+-                    )
+-                  }
+-                  sb.append(in.read())
+-                  new TagHandle.Named(sb.toString)
+-              }
+-
+-            def parseTagPrefix(): TagPrefix = {
+-              skipWhites()
+-              val c = in.peek()
+-              if (c == ',') {
+-                throw ScannerError.from(in.range, "Invalid tag prefix in TAG directive")
+-              }
+-              val sb = new java.lang.StringBuilder
+-              while (Chars.isNsChar(in.peek())) sb.append(in.read())
+-              val prefix = sb.toString
+-              if (prefix.isEmpty) {
+-                throw ScannerError.from(in.range, "TAG directive needs a tag prefix")
+-              }
+-              if (c == '!') new TagPrefix.Local(prefix)
+-              else new TagPrefix.Global(prefix)
+-            }
+-
+-            skipWhites()
+-            if (in.peek() != '!') {
+-              throw ScannerError.from(in.range, "Tag handle in TAG directive should start with '!'")
+-            }
+-            queue.append(
+-              new Token(new TokenKind.TagDirective(parseTagHandle(), parseTagPrefix()), range)
+-            )
+-          case c if Chars.isNsChar(c) =>
+-            // reserved directive: ignored (a processor should warn)
+-            val name = new java.lang.StringBuilder
+-            while (Chars.isNsChar(in.peek())) name.append(in.read())
+-            queue.append(
+-              new Token(new TokenKind.Directive(name.toString, scanDirectiveRest()), range)
+-            )
+-          case _ => throw ScannerError.from(in.range, "A directive needs a name after '%'")
+-        }
++      case '%'  => scanDirective(queue)
+       case '"'  => appendQuotedScalar(queue, ScalarStyle.DoubleQuoted)
+       case '\'' => appendQuotedScalar(queue, ScalarStyle.SingleQuoted)
+       case '|'  => queue.append(scanBlockScalar(folded = false))
+@@ -306,55 +240,9 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
+         queue.append(new Token(StreamEnd, in.range))
+       case c =>
+         if (c == ':' && isValueIndicator) {
+-          val explicitValue = !ctx.hasSimpleKey && ctx.isInBlockCollection
+-          if (explicitValue) {
+-            // The value of an explicit key, on a line of its own (the parser checks that there
+-            // is a key to go with it).
+-            if (!ctx.allowSimpleKey) {
+-              throw ScannerError.from(in.range, "Not found expected key for value")
+-            }
+-            openBlockMapping(queue)
+-          }
+-          in.skipCharacter() // skip
+-          val mappingValueToken = new Token(MappingValue, in.range)
+-          if (explicitValue) allowCompactCollection()
+-          else if (ctx.hasSimpleKey) {
+-            val index  = ctx.simpleKeyIndex
+-            val column = ctx.simpleKeyColumn
+-            ctx.takeSimpleKey()
+-            queue.insert(index, new Token(MappingKey, in.range))
+-            if (ctx.isInBlockCollection && ctx.indent < column) {
+-              val keyStart = ctx.simpleKeyStart
+-              if (keyStart.startLine == documentStartLine) {
+-                throw ScannerError.from(
+-                  "Block mapping is not allowed on the document start line",
+-                  mappingValueToken
+-                )
+-              }
+-              ctx.addIndent(column)
+-              queue.insert(index, new Token(MappingStart, keyStart))
+-            }
+-          } else ctx.inExplicitFlowKey = false // the value of a `?` key, or of an empty one
+-          if (!explicitValue) ctx.allowSimpleKey = false
+-          queue.append(mappingValueToken)
++          scanValueIndicator(queue)
+         } else if (c == '?' && in.isNextBlankOrEnd) {
+-          val explicitInExplicit = ctx.isInFlowCollection && ctx.inExplicitFlowKey
+-          if (!ctx.allowSimpleKey || explicitInExplicit) {
+-            throw ScannerError.from(in.range, "An explicit key cannot start here")
+-          }
+-          if (ctx.isInFlowCollection) {
+-            // the entry is `? key : value`, so what follows is the key and not a pair of its own
+-            ctx.removeSimpleKey()
+-            ctx.inExplicitFlowKey = true
+-            queue.append(new Token(MappingKey, in.range))
+-            in.skipCharacter()
+-            ctx.allowSimpleKey = false
+-          } else {
+-            openBlockMapping(queue)
+-            queue.append(new Token(MappingKey, in.range))
+-            in.skipCharacter()
+-            allowCompactCollection()
+-          }
++          scanKeyIndicator(queue)
+         } else if (c == '?' && ctx.isInFlowCollection && Chars.isFlowIndicator(in.peek(1))) {
+           // neither an indicator, which needs a blank after it, nor the start of a plain scalar
+           throw ScannerError.from(
+@@ -372,46 +260,191 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
+           // `-` starts a plain scalar only when a plain character follows (YAML 1.2.2, 7.3.3)
+           throw ScannerError.from(in.range, "A '-' in a flow collection must be part of a scalar")
+         } else if (c == '-' && in.isNextBlankOrEnd) {
+-          // when last indent is lesser than current one, it means that this is start of the sequence
+-          if (ctx.isInBlockCollection && ctx.indent < in.column) {
+-            ctx.addIndent(in.column)
+-            queue.append(new Token(SequenceStart, in.range))
+-          }
+-          if (ctx.isInBlockCollection && !ctx.allowSimpleKey) {
+-            throw ScannerError.from(in.range, "cannot start sequence")
+-          }
+-          val dash = in.range
+-          in.skipCharacter() // skip '-'
+-          checkNoTabBeforeNestedSequence()
+-          ctx.allowKeys() // `- a: b` starts a mapping on the same line
+-          queue.append(new Token(SequenceValue, dash))
++          scanSequenceIndicator(queue)
+         } else if (c == '.' && in.column == 0 && isDocumentEnd) {
+-          in.skipN(3)
+-          var next = in.peek()
+-          while (next == ' ' || next == '\t') {
+-            in.skipCharacter()
+-            next = in.peek()
+-          }
+-          if (next != '#' && next != EOF && !in.isNewline) {
+-            throw ScannerError.from(in.range, "Content is not allowed after document end marker")
+-          }
+-          queue.appendAll(ctx.parseDocumentEnd())
++          scanDocumentEnd(queue)
+         } else if (c == '@' || c == '`') {
+           // reserved indicators: they cannot start a plain scalar (YAML 1.2.2, 5.3)
+           throw ScannerError.from(in.range, s"'${c.toChar}' is reserved and cannot start a node")
+         } else {
+-          val offset = in.offset
+-          val line   = in.line
+-          val column = in.column
+-          val scalarToken =
+-            new Token(
+-              Scalar(scanPlainScalar(), ScalarStyle.Plain),
+-              in.rangeFrom(offset, line, column)
+-            )
+-          appendKeyToken(queue, scalarToken)
+-          // a scalar that ended on a later line has consumed the line break
+-          if (in.line != line) ctx.allowKeys()
++          appendPlainScalar(queue)
++        }
++    }
++  }
++
++  // the cursor is on the `:` of a value
++  private def scanValueIndicator(queue: TokenQueue): Unit = {
++    val explicitValue = !ctx.hasSimpleKey && ctx.isInBlockCollection
++    if (explicitValue) {
++      // The value of an explicit key, on a line of its own (the parser checks that there
++      // is a key to go with it).
++      if (!ctx.allowSimpleKey) {
++        throw ScannerError.from(in.range, "Not found expected key for value")
++      }
++      openBlockMapping(queue)
++    }
++    in.skipCharacter() // skip
++    val mappingValueToken = new Token(MappingValue, in.range)
++    if (explicitValue) allowCompactCollection()
++    else if (ctx.hasSimpleKey) {
++      val index  = ctx.simpleKeyIndex
++      val column = ctx.simpleKeyColumn
++      ctx.takeSimpleKey()
++      queue.insert(index, new Token(MappingKey, in.range))
++      if (ctx.isInBlockCollection && ctx.indent < column) {
++        val keyStart = ctx.simpleKeyStart
++        if (keyStart.startLine == documentStartLine) {
++          throw ScannerError.from(
++            "Block mapping is not allowed on the document start line",
++            mappingValueToken
++          )
++        }
++        ctx.addIndent(column)
++        queue.insert(index, new Token(MappingStart, keyStart))
++      }
++    } else ctx.inExplicitFlowKey = false // the value of a `?` key, or of an empty one
++    if (!explicitValue) ctx.allowSimpleKey = false
++    queue.append(mappingValueToken)
++  }
++
++  // the cursor is on the `?` of an explicit key
++  private def scanKeyIndicator(queue: TokenQueue): Unit = {
++    val explicitInExplicit = ctx.isInFlowCollection && ctx.inExplicitFlowKey
++    if (!ctx.allowSimpleKey || explicitInExplicit) {
++      throw ScannerError.from(in.range, "An explicit key cannot start here")
++    }
++    if (ctx.isInFlowCollection) {
++      // the entry is `? key : value`, so what follows is the key and not a pair of its own
++      ctx.removeSimpleKey()
++      ctx.inExplicitFlowKey = true
++      queue.append(new Token(MappingKey, in.range))
++      in.skipCharacter()
++      ctx.allowSimpleKey = false
++    } else {
++      openBlockMapping(queue)
++      queue.append(new Token(MappingKey, in.range))
++      in.skipCharacter()
++      allowCompactCollection()
++    }
++  }
++
++  // the cursor is on the `-` of a sequence entry
++  private def scanSequenceIndicator(queue: TokenQueue): Unit = {
++    // when last indent is lesser than current one, it means that this is start of the sequence
++    if (ctx.isInBlockCollection && ctx.indent < in.column) {
++      ctx.addIndent(in.column)
++      queue.append(new Token(SequenceStart, in.range))
++    }
++    if (ctx.isInBlockCollection && !ctx.allowSimpleKey) {
++      throw ScannerError.from(in.range, "cannot start sequence")
++    }
++    val dash = in.range
++    in.skipCharacter() // skip '-'
++    checkNoTabBeforeNestedSequence()
++    ctx.allowKeys() // `- a: b` starts a mapping on the same line
++    queue.append(new Token(SequenceValue, dash))
++  }
++
++  // the cursor is on a `...`
++  private def scanDocumentEnd(queue: TokenQueue): Unit = {
++    in.skipN(3)
++    var next = in.peek()
++    while (next == ' ' || next == '\t') {
++      in.skipCharacter()
++      next = in.peek()
++    }
++    if (next != '#' && next != EOF && !in.isNewline) {
++      throw ScannerError.from(in.range, "Content is not allowed after document end marker")
++    }
++    queue.appendAll(ctx.parseDocumentEnd())
++  }
++
++  // the cursor is on the first character of a plain scalar
++  private def appendPlainScalar(queue: TokenQueue): Unit = {
++    val offset = in.offset
++    val line   = in.line
++    val column = in.column
++    val scalarToken =
++      new Token(
++        Scalar(scanPlainScalar(), ScalarStyle.Plain),
++        in.rangeFrom(offset, line, column)
++      )
++    appendKeyToken(queue, scalarToken)
++    // a scalar that ended on a later line has consumed the line break
++    if (in.line != line) ctx.allowKeys()
++  }
++
++  // the cursor is on the `%` of a directive
++  private def scanDirective(queue: TokenQueue): Unit = {
++    val range = in.range
++    // a directive is a line of its own, before a document (YAML 1.2.2, 6.8)
++    if (in.column != 0) {
++      throw ScannerError.from(in.range, "'%' cannot start a token here, only a directive line")
++    }
++    in.skipCharacter() // skip %
++    in.peek() match {
++      case 'Y' if in.peekN(4) == "YAML" && !Chars.isNsChar(in.peek(4)) =>
++        in.skipN(4)
++        queue.append(new Token(scanYamlDirective(), range))
++      case 'T' if in.peekN(3) == "TAG" && !Chars.isNsChar(in.peek(3)) =>
++        in.skipN(3)
++
++        def parseTagHandle(): TagHandle =
++          in.peek(1) match { // peeking next char!! current char is exclamation mark
++            case ' ' | '\t' =>
++              in.skipCharacter() // skip exclamation mark
++              TagHandle.Primary
++            case '!' =>
++              in.skipN(2) // skip both exclamation marks
++              TagHandle.Secondary
++            case _ =>
++              val sb = new java.lang.StringBuilder
++              sb.append(in.read())
++              while ({
++                val c = in.peek()
++                Chars.isNsChar(c) && c != '!'
++              }) sb.append(in.read())
++              if (in.peek() != '!') {
++                throw ScannerError.from(
++                  in.range,
++                  "Tag handle in TAG directive lacks its end '!'"
++                )
++              }
++              sb.append(in.read())
++              new TagHandle.Named(sb.toString)
++          }
++
++        def parseTagPrefix(): TagPrefix = {
++          skipWhites()
++          val c = in.peek()
++          if (c == ',') {
++            throw ScannerError.from(in.range, "Invalid tag prefix in TAG directive")
++          }
++          val sb = new java.lang.StringBuilder
++          while (Chars.isNsChar(in.peek())) sb.append(in.read())
++          val prefix = sb.toString
++          if (prefix.isEmpty) {
++            throw ScannerError.from(in.range, "TAG directive needs a tag prefix")
++          }
++          if (c == '!') new TagPrefix.Local(prefix)
++          else new TagPrefix.Global(prefix)
++        }
++
++        skipWhites()
++        if (in.peek() != '!') {
++          throw ScannerError.from(in.range, "Tag handle in TAG directive should start with '!'")
+         }
++        queue.append(
++          new Token(new TokenKind.TagDirective(parseTagHandle(), parseTagPrefix()), range)
++        )
++      case c if Chars.isNsChar(c) =>
++        // reserved directive: ignored (a processor should warn)
++        val name = new java.lang.StringBuilder
++        while (Chars.isNsChar(in.peek())) name.append(in.read())
++        queue.append(
++          new Token(new TokenKind.Directive(name.toString, scanDirectiveRest()), range)
++        )
++      case _ => throw ScannerError.from(in.range, "A directive needs a name after '%'")
+     }
+   }
+ 

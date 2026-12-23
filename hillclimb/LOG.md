@@ -15,6 +15,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E6 number the parser productions and drop the tuple per node | ACCEPTED 2ea6f47 | +11.08% | +7.60% |
 | E7 give the scanner a plain array queue for its tokens | ACCEPTED 43de161 | +2.79% | +3.44% |
 | E8 copy runs of characters in quoted scalars | ACCEPTED 19d4dc1 | +7.81% | +3.40% |
+| E9 split scanTokens into a method per kind of token | REJECTED | +2.55% | -1.03% |
 
 ### Position against the targets
 
@@ -120,3 +121,11 @@ JVM:    score +7.81%; events core +15.96% (faster, B/op -0.38%); events dynamics
 Native: score +3.40%; events core +6.06% (faster, B/op +0.03%); events dynamics +3.89% (faster, B/op -0.19%); events TC57 +3.38% (faster, B/op -0.39%); node core +6.01% (faster, B/op +0.02%); node dynamics +0.06% (overlap, B/op -0.15%); node TC57 +1.14% (overlap, B/op -0.31%)
 Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
 Notes: also takes two more cases out of `scanTokens`.
+
+## E9 — Split scanTokens into a method per kind of token — REJECTED
+Hypothesis: `scanTokens` is one huge method, which C2 compiles as a whole and inlines badly; the composer gained 14-19% from the same split.
+Change: `Tokenizer.scala`: `scanValueIndicator`, `scanKeyIndicator`, `scanSequenceIndicator`, `scanDocumentEnd`, `scanDirective` and `appendPlainScalar` moved out of `scanTokens`, unchanged.
+JVM:    score +2.55%; events core -3.03% (overlap, B/op +0.04%); events dynamics +6.22% (overlap, B/op -0.33%); events TC57 +3.54% (faster, B/op -0.04%); node core +1.41% (overlap, B/op -0.03%); node dynamics +3.15% (overlap, B/op -0.14%); node TC57 +4.22% (overlap, B/op -0.09%)
+Native: score -1.03%; events core -1.64% (overlap, B/op +0.00%); events dynamics -2.18% (overlap, B/op +0.00%); events TC57 -0.96% (overlap, B/op +0.00%); node core -0.35% (overlap, B/op +0.00%); node dynamics -0.75% (overlap, B/op +0.00%); node TC57 -0.31% (overlap, B/op +0.00%)
+Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
+Notes: code movement only. Borderline in 3 rounds (JVM +3.28%, Native -1.06%), so measured again with 5 rounds; decided on that run: Native is below the -0.5% limit, and on the JVM only one benchmark is clearly faster.
