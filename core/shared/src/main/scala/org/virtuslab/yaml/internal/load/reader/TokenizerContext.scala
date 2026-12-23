@@ -126,6 +126,9 @@ private[reader] final class TokenizerContext(reader: Reader) {
     }
   }
 
+  /** The cursor is not too far from a key that starts at `offset`, on the same line. */
+  def mayBeSimpleKey(offset: Int): Boolean = offset + MaxSimpleKeyLength >= reader.offset
+
   /** Drops every candidate, at the end of the stream and at document boundaries. */
   def clearSimpleKeys(): Unit = {
     removeSimpleKey()

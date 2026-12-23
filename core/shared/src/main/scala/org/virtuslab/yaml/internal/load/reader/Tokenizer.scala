@@ -291,10 +291,48 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
     val line   = in.line
     val column = in.column
     val scalar = Scalar(scanPlainScalar(), ScalarStyle.Plain)
-    appendKeyToken(scalar, in.rangeFrom(offset, line, column))
-    // a scalar that ended on a later line has consumed the line break
-    if (in.line != line) ctx.allowKeys()
+    val range  = in.rangeFrom(offset, line, column)
+    // in a block collection the scalar stops at a `:` only when that is the value indicator
+    if (
+      ctx.allowSimpleKey && in.line == line && in.peek() == ':' && ctx.isInBlockCollection &&
+      ctx.mayBeSimpleKey(offset)
+    ) appendBlockKey(scalar, range)
+    else {
+      appendKeyToken(scalar, range)
+      // a scalar that ended on a later line has consumed the line break
+      if (in.line != line) ctx.allowKeys()
+    }
   }
+
+  /**
+   * A plain scalar that is a key of a block mapping, `key:`, with the cursor on the `:`. It has
+   * the effect of `appendKeyToken` and of `scanValueIndicator` after it, but knows that the scalar
+   * is a key before it goes into the queue, so nothing has to be put in front of it.
+   */
+  private def appendBlockKey(scalar: Scalar, range: Range): Unit = {
+    ctx.removeSimpleKey()
+    if (comments) noteNodeEnd(scalar)
+    in.skipCharacter() // skip ':'
+    val column = range.startColumn
+    if (ctx.indent < column) {
+      checkMayOpenBlockMapping(range.startLine)
+      ctx.addIndent(column)
+      ctx.tokens.append(MappingStart, range.startOffset, range.startLine, column)
+    }
+    ctx.append(MappingKey)
+    ctx.tokens.append(scalar, range)
+    ctx.append(MappingValue)
+    ctx.allowSimpleKey = false
+  }
+
+  // the cursor is after the `:` of a key on line `keyLine`
+  private def checkMayOpenBlockMapping(keyLine: Int): Unit =
+    if (keyLine == documentStartLine) {
+      throw ScannerError.from(
+        "Block mapping is not allowed on the document start line",
+        new Token(MappingValue, in.range)
+      )
+    }
 
   // the cursor is on the `:` of a value
   private def scanValueIndicator(): Unit = {
@@ -321,12 +359,7 @@ private final class StringTokenizer(str: String, comments: Boolean) extends Toke
         val keyColumn = ctx.simpleKeyColumn
         if (ctx.isInBlockCollection && ctx.indent < keyColumn) {
           val keyLine = ctx.simpleKeyLine
-          if (keyLine == documentStartLine) {
-            throw ScannerError.from(
-              "Block mapping is not allowed on the document start line",
-              new Token(MappingValue, in.range)
-            )
-          }
+          checkMayOpenBlockMapping(keyLine)
           ctx.addIndent(keyColumn)
           ctx.tokens.insert(index, MappingStart, ctx.simpleKeyOffset, keyLine, keyColumn)
         }
