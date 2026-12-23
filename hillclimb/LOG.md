@@ -11,6 +11,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E2 split the input into lines only when an error message needs them | ACCEPTED 9957e88 | +12.85% | +10.35% |
 | E3 store the positions of a range as numbers in one object | ACCEPTED 1141f80 | +6.08% | +13.56% |
 | E4 cut single-line plain scalars out of the input without a builder | ACCEPTED e14c047 | +14.26% | +9.11% |
+| E5 scan plain scalars in one loop with a local cursor | REJECTED | -1.72% | -4.75% |
 
 ### Position against the targets
 
@@ -78,3 +79,11 @@ JVM:    score +14.26%; events core +10.79% (faster, B/op -13.85%); events dynami
 Native: score +9.11%; events core +6.76% (faster, B/op -10.82%); events dynamics +9.08% (faster, B/op -10.03%); events TC57 -1.02% (overlap, B/op -11.99%); node core +8.52% (faster, B/op -8.91%); node dynamics +6.70% (faster, B/op -8.31%); node TC57 +26.39% (faster, B/op -9.92%)
 Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
 Notes: also makes `scanTokens` smaller, which was a hint of the brief.
+
+## E5 — Scan plain scalars in one loop with a local cursor — REJECTED
+Hypothesis: `skipLine` is 20% of events in the maintainer's profile. Its slow path (peek, ten conditions, `skipCharacter`) runs at the start of each scalar and after each inner `:`, and the fast path tests a space first though letters are far more common.
+Change: `Tokenizer.scala`, `skipPlainLine`: one loop over the input with the position in a local, letters first; only characters outside ASCII and control characters go through the reader, which checks them.
+JVM:    score -1.72%; events core -6.97% (overlap, B/op +0.00%); events dynamics -1.82% (overlap, B/op +0.00%); events TC57 +0.42% (overlap, B/op -0.00%); node core -6.10% (overlap, B/op +0.00%); node dynamics +2.03% (overlap, B/op -0.00%); node TC57 +2.55% (overlap, B/op -0.00%)
+Native: score -4.75%; events core -6.31% (slower, B/op +0.00%); events dynamics -4.69% (slower, B/op +0.00%); events TC57 -4.35% (slower, B/op +0.00%); node core -6.73% (slower, B/op +0.00%); node dynamics -1.61% (overlap, B/op +0.00%); node TC57 -4.72% (slower, B/op +0.00%)
+Tests: pass; fuzzing against 5986e81 (1.5M inputs): 0 differences
+Notes: slower on both. The old fast path tests one condition that every ordinary character shares; this loop splits letters, digits and punctuation, and spaces into branches of their own, which text mixes at random, so the likely cost is branch mispredictions. A next form should keep one predicate for all ordinary characters.
