@@ -19,6 +19,7 @@ Box: 8 vCPU AMD EPYC-Milan (KVM), Temurin 21.0.13.1, Scala Native 0.5.14 (immix,
 | E10 share one range between the key and the value token of an entry | REJECTED | +2.15% | +4.07% |
 | E11 allocate nothing for an escape sequence that is valid | REJECTED | -0.40% | +0.56% |
 | E13 look back from the '#' instead of ahead from every space (from open/) | ACCEPTED f302c55 | +7.11% | +9.77% |
+| E14 compose the events while they are parsed (from open/) | REJECTED | +9.57% | +3.24% |
 
 ### Position against the targets
 
@@ -172,3 +173,13 @@ Native: score +9.77%; events core +12.46% (faster, B/op -0.00%); events dynamics
 Tests: pass (suite totals 2/1103/1060/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 559478 valid, 0 differences
 Notes: the second form of the rejected E5, which split the ordinary characters over several branches.
 First run, 3 rounds: JVM +3.69%, Native +9.56% (jvm CorpusBench.fromStringToNode, name=TC57CIM.yml slower 0.9549666875301613); measured again with 5 rounds, which decides.
+
+## E14 — Compose the events while they are parsed (from open/) — REJECTED
+Hypothesis: half of `composeNode` on Native (7.7% of node time) is spent loading the kind of the next event, which has left the cache by the time composing starts; the list also keeps every event alive, which the collectors have to trace or copy.
+Change: new `EventSource.scala` (`FromList` for the public entry points, `FromParser` for `parseYaml`), `Composer.scala` (reads through it), `ParserImpl.nextEventOrNull`, `Yaml.scala`. `MultipleDocuments.KeepLast` and `parseManyYamls` still build the list.
+JVM:    score +9.57%; events core +3.44% (overlap, B/op -0.08%); events dynamics +1.95% (overlap, B/op -0.08%); events TC57 -0.41% (overlap, B/op +0.00%); node core +5.02% (faster, B/op -6.75%); node dynamics +17.95% (faster, B/op -6.84%); node TC57 +33.02% (faster, B/op -6.86%)
+Native: score +3.24%; events core -2.25% (slower, B/op +0.00%); events dynamics -2.39% (slower, B/op +0.00%); events TC57 -2.27% (overlap, B/op +0.00%); node core -0.40% (overlap, B/op -7.50%); node dynamics +3.30% (overlap, B/op -7.44%); node TC57 +26.24% (faster, B/op -7.62%)
+Tests: pass (suite totals 2/1109/1066/9; yaml-test-suite 402/402); fuzzing against 5986e81: 1500000 inputs, 558717 valid, 0 differences
+Notes: only the node benchmarks can gain; events are untouched.
+First run, 3 rounds: JVM +9.43%, Native +2.73% (native CorpusBench.fromStringToEvents, name=cgmes-core.yml slower 0.9729631126220654, native CorpusBench.fromStringToEvents, name=cgmes-dynamics.yml slower 0.96954918282027); measured again with 5 rounds, which decides.
+Rejected because: native CorpusBench.fromStringToEvents, name=cgmes-core.yml slower 0.9775057537397442, native CorpusBench.fromStringToEvents, name=cgmes-dynamics.yml slower 0.976107282973634, no clear win.

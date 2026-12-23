@@ -1,7 +1,82 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala b/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala
+index b89c019..daa96ae 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala
+@@ -3,7 +3,7 @@ package org.virtuslab
+ import org.virtuslab.yaml.internal.dump.present.PresenterImpl
+ import org.virtuslab.yaml.internal.dump.serialize.SerializerImpl
+ import org.virtuslab.yaml.internal.load.compose.ComposerImpl
+-import org.virtuslab.yaml.internal.load.parse.Event
++import org.virtuslab.yaml.internal.load.compose.EventSource
+ import org.virtuslab.yaml.internal.load.parse.Parser
+ import org.virtuslab.yaml.internal.load.parse.ParserImpl
+ import org.virtuslab.yaml.internal.load.reader.Tokenizer
+@@ -29,33 +29,36 @@ package object yaml {
+       parseSettings: ParseSettings = ParseSettings.default
+   ): Either[YamlError, Node] = {
+     val parser = ParserImpl(Tokenizer.make(str, parseSettings.comments), parseSettings)
+-    parser.getEvents().flatMap(events => composeOne(events, parser.documentCount, parseSettings))
+-  }
+-
+-  // `parseYaml` reads one document: what to do with a stream of several is a setting
+-  private def composeOne(
+-      events: List[Event],
+-      documents: Int,
+-      settings: ParseSettings
+-  ): Either[YamlError, Node] =
+-    if (documents < 2) ComposerImpl.fromEvents(events, settings)
+-    else
+-      settings.multipleDocuments match {
+-        case MultipleDocuments.KeepFirst => ComposerImpl.fromEvents(events, settings)
+-        case MultipleDocuments.KeepLast =>
+-          ComposerImpl.multipleFromEvents(events, settings).flatMap { nodes =>
++    // the last of several documents: all of them have to be composed
++    if (parseSettings.multipleDocuments eq MultipleDocuments.KeepLast) {
++      parser.getEvents().flatMap { events =>
++        if (parser.documentCount < 2) ComposerImpl.fromEvents(events, parseSettings)
++        else
++          ComposerImpl.multipleFromEvents(events, parseSettings).flatMap { nodes =>
+             nodes.lastOption.toRight(new ComposerError("No events available"))
+           }
+-        case MultipleDocuments.Error =>
+-          Left(
+-            new ComposerError(
+-              "The input has more than one YAML document, but parseYaml reads one: use " +
+-                "parseManyYamls to read all of them, or set " +
+-                "ParseSettings.withMultipleDocuments(MultipleDocuments.KeepFirst) or " +
+-                "(MultipleDocuments.KeepLast)"
+-            )
+-          )
+       }
++    } else {
++      // the events are composed as they are parsed; what follows the first document is parsed for
++      // its errors, which go before those of the composer
++      val events = new EventSource.FromParser(parser)
++      val first  = ComposerImpl.fromEvents(events, parseSettings)
++      events.drain()
++      if (events.failure ne null) Left(events.failure)
++      else if (
++        parser.documentCount < 2 || (parseSettings.multipleDocuments eq MultipleDocuments.KeepFirst)
++      ) first
++      else
++        Left(
++          new ComposerError(
++            "The input has more than one YAML document, but parseYaml reads one: use " +
++              "parseManyYamls to read all of them, or set " +
++              "ParseSettings.withMultipleDocuments(MultipleDocuments.KeepFirst) or " +
++              "(MultipleDocuments.KeepLast)"
++          )
++        )
++    }
++  }
+ 
+   /** Parse multiple YAML documents from the given string.
+     *
 diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
+index 2a22fb0..c9267fe 100644
 --- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
 +++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/Composer.scala
-@@ -44,7 +44,7 @@
+@@ -44,7 +44,7 @@ trait Composer {
  object ComposerImpl extends Composer {
    // A lightweight mutable wrapper avoiding `Result` allocation per event.
    private class Context(
@@ -10,7 +85,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        val maxDepth: Int,
        val maxAliases: Int,
        val duplicateKeys: DuplicateKeys,
-@@ -65,27 +65,32 @@
+@@ -65,27 +65,32 @@ object ComposerImpl extends Composer {
    }
  
    override def fromEvents(events: List[Event], settings: ParseSettings): Either[YamlError, Node] =
@@ -64,7 +139,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
      }
  
    override def multipleFromEvents(
-@@ -93,7 +98,7 @@
+@@ -93,7 +98,7 @@ object ComposerImpl extends Composer {
        settings: ParseSettings
    ): Either[YamlError, List[Node]] = {
      val ctx = new Context(
@@ -73,7 +148,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        settings.maxNestingDepth,
        settings.maxAliasesForCollections,
        settings.duplicateKeys,
-@@ -102,30 +107,30 @@
+@@ -102,30 +107,30 @@ object ComposerImpl extends Composer {
      )
  
      @tailrec
@@ -128,7 +203,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
  
      try new Right(go(new mutable.ListBuffer[Node]))
      catch {
-@@ -136,20 +141,21 @@
+@@ -136,20 +141,21 @@ object ComposerImpl extends Composer {
  
    // Goes to the start of the first document; false when the stream ends without one.
    @tailrec
@@ -163,7 +238,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
  
    // What a stream without documents is when one is asked for: an empty node, as the document of a
    // lone `---` is, with the comments of the stream.
-@@ -163,16 +169,21 @@
+@@ -163,16 +169,21 @@ object ComposerImpl extends Composer {
  
    // Comments between the `...` of the only document and the end of the stream.
    private def finishStream(ctx: Context, root: Node): Node = {
@@ -193,7 +268,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        }
        attachStreamEnd(ctx, root)
      }
-@@ -350,17 +361,17 @@
+@@ -350,17 +361,17 @@ object ComposerImpl extends Composer {
    }
  
    // An inline comment that comes right after the node that just ended.
@@ -222,7 +297,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
  
    private def withComments(p: Presentation, c: Comments): Presentation =
      if (c.isEmpty) p else p.withComments(c)
-@@ -369,16 +380,17 @@
+@@ -369,16 +380,17 @@ object ComposerImpl extends Composer {
    private def finishDocument(ctx: Context, root: Node): Node =
      if (!ctx.comments) root
      else {
@@ -235,13 +310,12 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
 -            if !(e.kind.isInstanceOf[EventKind.DocumentEnd] || (e.kind eq EventKind.StreamEnd)) =>
 -          root
 -        case _ => attachEnd(ctx, root)
--      }
 +      var next = ctx.events.peek()
 +      while ((next ne null) && isCommentEvent(next.kind)) {
 +        hold(ctx, next.kind)
 +        ctx.events.skip()
 +        next = ctx.events.peek()
-+      }
+       }
 +      if (
 +        (next eq null) || next.kind.isInstanceOf[EventKind.DocumentEnd] ||
 +        (next.kind eq EventKind.StreamEnd)
@@ -250,7 +324,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
      }
  
    private def attachEnd(ctx: Context, root: Node): Node = {
-@@ -523,10 +535,8 @@
+@@ -523,10 +535,8 @@ object ComposerImpl extends Composer {
      ctx.aliasesToCollections = 0 // per document: composeNode reads one
      var done = null: Node
      while (done eq null) {
@@ -263,7 +337,7 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
        val top  = stack.peek() // null when no collection is open
        val kind = head.kind
        val node = kind match {
-@@ -580,16 +590,16 @@
+@@ -580,16 +590,16 @@ object ComposerImpl extends Composer {
    private def rootMarks(ctx: Context, p: Presentation, parent: Frame): Presentation =
      if (parent ne null) p
      else {
@@ -276,13 +350,12 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
 -            case _                        => false
 -          }
 -        case _ => false
--      }
 +      var n    = 0
 +      var next = ctx.events.peek()
 +      while (ctx.comments && (next ne null) && isCommentEvent(next.kind)) {
 +        n += 1
 +        next = ctx.events.peek(n)
-+      }
+       }
 +      val explicitEnd = (next ne null) && (next.kind match {
 +        case d: EventKind.DocumentEnd => d.explicit
 +        case _                        => false
@@ -291,7 +364,9 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
          p.withDocumentMarkers(ctx.explicitStart, explicitEnd)
        else p
 diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/EventSource.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/EventSource.scala
---- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/EventSource.scala
+new file mode 100644
+index 0000000..96bd02c
+--- /dev/null
 +++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/EventSource.scala
 @@ -0,0 +1,93 @@
 +package org.virtuslab.yaml.internal.load.compose
@@ -388,9 +463,10 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose
 +  }
 +}
 diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
+index f7df222..f3496bf 100644
 --- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
 +++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/ParserImpl.scala
-@@ -180,6 +180,14 @@
+@@ -180,6 +180,14 @@ final class ParserImpl private (in: Tokenizer, maxDepth: Int, comments: Boolean)
        case NonFatal(e)    => new Left(unexpected(e))
      }
  
@@ -405,81 +481,10 @@ diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/parse/P
    override def getNextEvent(): Either[YamlError, Event] =
      try
        new Right({
-diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala b/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala
---- a/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala
-+++ b/core/shared/src/main/scala/org/virtuslab/yaml/Yaml.scala
-@@ -3,7 +3,7 @@
- import org.virtuslab.yaml.internal.dump.present.PresenterImpl
- import org.virtuslab.yaml.internal.dump.serialize.SerializerImpl
- import org.virtuslab.yaml.internal.load.compose.ComposerImpl
--import org.virtuslab.yaml.internal.load.parse.Event
-+import org.virtuslab.yaml.internal.load.compose.EventSource
- import org.virtuslab.yaml.internal.load.parse.Parser
- import org.virtuslab.yaml.internal.load.parse.ParserImpl
- import org.virtuslab.yaml.internal.load.reader.Tokenizer
-@@ -29,33 +29,36 @@
-       parseSettings: ParseSettings = ParseSettings.default
-   ): Either[YamlError, Node] = {
-     val parser = ParserImpl(Tokenizer.make(str, parseSettings.comments), parseSettings)
--    parser.getEvents().flatMap(events => composeOne(events, parser.documentCount, parseSettings))
--  }
--
--  // `parseYaml` reads one document: what to do with a stream of several is a setting
--  private def composeOne(
--      events: List[Event],
--      documents: Int,
--      settings: ParseSettings
--  ): Either[YamlError, Node] =
--    if (documents < 2) ComposerImpl.fromEvents(events, settings)
--    else
--      settings.multipleDocuments match {
--        case MultipleDocuments.KeepFirst => ComposerImpl.fromEvents(events, settings)
--        case MultipleDocuments.KeepLast =>
--          ComposerImpl.multipleFromEvents(events, settings).flatMap { nodes =>
-+    // the last of several documents: all of them have to be composed
-+    if (parseSettings.multipleDocuments eq MultipleDocuments.KeepLast) {
-+      parser.getEvents().flatMap { events =>
-+        if (parser.documentCount < 2) ComposerImpl.fromEvents(events, parseSettings)
-+        else
-+          ComposerImpl.multipleFromEvents(events, parseSettings).flatMap { nodes =>
-             nodes.lastOption.toRight(new ComposerError("No events available"))
-           }
--        case MultipleDocuments.Error =>
--          Left(
--            new ComposerError(
--              "The input has more than one YAML document, but parseYaml reads one: use " +
--                "parseManyYamls to read all of them, or set " +
--                "ParseSettings.withMultipleDocuments(MultipleDocuments.KeepFirst) or " +
--                "(MultipleDocuments.KeepLast)"
--            )
--          )
-       }
-+    } else {
-+      // the events are composed as they are parsed; what follows the first document is parsed for
-+      // its errors, which go before those of the composer
-+      val events = new EventSource.FromParser(parser)
-+      val first  = ComposerImpl.fromEvents(events, parseSettings)
-+      events.drain()
-+      if (events.failure ne null) Left(events.failure)
-+      else if (
-+        parser.documentCount < 2 || (parseSettings.multipleDocuments eq MultipleDocuments.KeepFirst)
-+      ) first
-+      else
-+        Left(
-+          new ComposerError(
-+            "The input has more than one YAML document, but parseYaml reads one: use " +
-+              "parseManyYamls to read all of them, or set " +
-+              "ParseSettings.withMultipleDocuments(MultipleDocuments.KeepFirst) or " +
-+              "(MultipleDocuments.KeepLast)"
-+          )
-+        )
-+    }
-+  }
- 
-   /** Parse multiple YAML documents from the given string.
-     *
 diff --git a/core/shared/src/test/scala/org/virtuslab/yaml/ComposeWhileParsingSuite.scala b/core/shared/src/test/scala/org/virtuslab/yaml/ComposeWhileParsingSuite.scala
---- a/core/shared/src/test/scala/org/virtuslab/yaml/ComposeWhileParsingSuite.scala
+new file mode 100644
+index 0000000..940c93a
+--- /dev/null
 +++ b/core/shared/src/test/scala/org/virtuslab/yaml/ComposeWhileParsingSuite.scala
 @@ -0,0 +1,50 @@
 +package org.virtuslab.yaml
