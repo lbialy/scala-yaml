@@ -41,7 +41,7 @@ package object yaml {
     } else {
       // the events are composed as they are parsed; what follows the first document is parsed for
       // its errors, which go before those of the composer
-      val events = new EventSource.FromParser(parser)
+      val events = EventSource.fromParser(parser)
       val first  = ComposerImpl.fromEvents(events, parseSettings)
       events.drain()
       if (events.failure ne null) Left(events.failure)

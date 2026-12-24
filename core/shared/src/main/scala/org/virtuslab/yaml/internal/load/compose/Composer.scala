@@ -65,7 +65,7 @@ object ComposerImpl extends Composer {
   }
 
   override def fromEvents(events: List[Event], settings: ParseSettings): Either[YamlError, Node] =
-    fromEvents(new EventSource.FromList(events), settings)
+    fromEvents(EventSource.fromList(events), settings)
 
   /** Composes the first document of `events`, and reads no further than that takes. */
   private[yaml] def fromEvents(
@@ -98,7 +98,7 @@ object ComposerImpl extends Composer {
       settings: ParseSettings
   ): Either[YamlError, List[Node]] = {
     val ctx = new Context(
-      new EventSource.FromList(events),
+      EventSource.fromList(events),
       settings.maxNestingDepth,
       settings.maxAliasesForCollections,
       settings.duplicateKeys,

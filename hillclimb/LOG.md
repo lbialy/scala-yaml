@@ -294,3 +294,8 @@ Rejected because: every benchmark is slower on both platforms, although 10-20% l
 
 ## Stopped after E20 (round 3b: 4 accepted, 7 rejected)
 The maintainer asked to stop. The final code is `0087916` (E23). The checkpoint after E23 measured exactly this code: 2.13 and Scala.js tests pass, gate PASS, JVM +123.96% and Native +137.15% against 1778aced. The final gate and the 3-round measurement were skipped as told. E12 and E21 stay in `open/`, unmeasured. `PARSER.md` now says that `parseYaml` composes while it parses; that change belonged to E23. Summary: `hillclimb/REPORT.md`.
+
+## After round 3b: the ComposeBench loss of E23, fixed (maintainer session, Apple M1 Pro)
+Measured on the Mac (noisy: other load running), 3 rounds, ComposeBench. E23 (`0087916`) against `192130e`: Native -12.5% / -15.9% / -9.1% (TC57 / core / dynamics, all "B slower"), JVM -2.5% / -3.1% / -8.1%. Allocation identical, so CPU only.
+- `sample` on the two Native binaries (cgmes-core): after E23 `EventSource$FromList.next` is a separate, not inlined call (~530 samples), and most of its own time is in `Object.getClass`, from `isEmpty`/`head`/`tail` called on `List` as virtual calls. Before E23 the same walk was inlined into `composeNode`. Scala Native does not inline a call through a trait with two implementations; C2 does when only one runs, which is why the JVM lost less.
+- Fix: `EventSource` is one final class that branches on its source, and matches the list as `::`. Native ComposeBench against E23: +15.4% / +16.7% / +16.5%; against `192130e`: +4.6% / +5.1% / +4.4% (all "B faster"). JVM against E23: +2.2% / +0.7% / +3.6%; against `192130e`: -2.0% / -2.5% / -3.9% (all overlap). CorpusBench unchanged on both (within 1%, overlap).
