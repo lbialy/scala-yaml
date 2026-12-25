@@ -9,6 +9,7 @@
 | D5 forMap loop (method) | rejected | +6.6% | +21.4% | |
 | D6 no PartialFunction per call | ACCEPTED 36311d1 | +11.1% | +4.0% | |
 | checkpoint 1 | | | | +86.5% / +123.1% |
+| D7 forMap loop, after D6 | rejected | +9.0% | +23.3% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -32,6 +33,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D5 forMap loop (method) | rejected | +6.6% | +21.4% | |
 | D6 no PartialFunction per call | ACCEPTED 36311d1 | +11.1% | +4.0% | |
 | checkpoint 1 | | | | +86.5% / +123.1% |
+| D7 forMap loop, after D6 | rejected | +9.0% | +23.3% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -137,3 +139,16 @@ events geo) to +6.6%. The ones beyond -2% (JVM ParsingBench events geo -3.6%, Co
 core -2.1%, node TC57 -2.1%; Native CorpusBench events dynamics -3.1%) run no changed code: only
 `YamlDecoder.scala` differs from START. Signs disagree across platforms, and one-round A/A runs moved up to
 6% on these. Treated as noise.
+
+## D7 — the forMap loop again, on top of D6 — REJECTED (patch: rejected/D7.patch)
+Hypothesis: D4/D5's JVM struct dc loss came from inlining around the partial function, which D6 removed.
+JVM (5 rounds):    score +8.95%; any: TC57 +17.8% (overlap), core +15.0%, dc +19.3% faster, geo -0.5%; struct:
+dc +4.3% (overlap), geo -0.2%. B/op -16% to -59%.
+Native (5 rounds): score +23.33%; any: TC57 +26.3%, core +52.0%, dc +60.1% faster; struct: dc +17.1% faster,
+geo **-3.4% B slower**. B/op -17% to -53%.
+Tests: pass.
+Notes: the JVM loss is gone. Rejected on Native struct geo alone. Its B/op is unchanged to the byte, so it
+does not seem to run the changed loop and binary layout is the likely cause, but the limit makes no such
+exception. **Worth a maintainer look: +23% Native and +9% JVM are being held back by it.**
+An aborted first attempt (an edit script that changed nothing) gave an accidental A/A on the tip after D6:
+JVM +0.10%, Native -0.31%, single benchmarks within 2.5%.
