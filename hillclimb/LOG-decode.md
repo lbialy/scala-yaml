@@ -19,6 +19,7 @@
 | D13 cached scalar decoders | ACCEPTED 6fc3a62 | +0.6% | +0.7% | |
 | D14 error messages | ACCEPTED a7e28dc | +3.3% | +1.4% | |
 | D15 index loop over OrderedNodeMap | rejected | -0.6% | +8.6% | |
+| D16 no Try in number decoders | ACCEPTED e673582 | -0.2% | +1.0% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -52,6 +53,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D13 cached scalar decoders | ACCEPTED 6fc3a62 | +0.6% | +0.7% | |
 | D14 error messages | ACCEPTED a7e28dc | +3.3% | +1.4% | |
 | D15 index loop over OrderedNodeMap | rejected | -0.6% | +8.6% | |
+| D16 no Try in number decoders | ACCEPTED e673582 | -0.2% | +1.0% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -272,3 +274,11 @@ Native: score +8.58%; any: TC57 +8.9%, core +19.8%, dc +27.3% faster, B/op -18% 
 struct dc +6.4%, geo -2.1%. CorpusBench 0% to +3.8%.
 Tests: pass.
 Notes: a real Native gain for maps, but it fails on the JVM. A Native-only path would need platform sources.
+
+## D16 — number decoders without Try — ACCEPTED e673582
+Hypothesis: `Try(...).toEither` adds wrappers per scalar, which Native does not optimise away.
+Change: `parsing(node, type)(expr)` helper (`try`/`NonFatal`) in the eight number decoders.
+JVM:    score -0.16%; all overlap except any geo +2.4% faster (-1.8% to +0.4% elsewhere).
+Native: score +1.01%; struct geo +4.9% faster, B/op -5.1%; others overlap (-1.1% to +1.3%).
+Tests: pass.
+Notes: a small win, just over the +1% bar.
