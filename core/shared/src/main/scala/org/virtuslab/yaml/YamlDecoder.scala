@@ -70,36 +70,69 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
 
   def apply[T](
       pf: PartialFunction[Node, Either[ConstructError, T]]
-  )(implicit classTag: ClassTag[T]): YamlDecoder[T] = withSettings[T](_ => pf)
-
-  // like `apply`, for decoders that hand the settings on to the decoders of their elements
-  private def withSettings[T](
-      f: LoadSettings => PartialFunction[Node, Either[ConstructError, T]]
   )(implicit classTag: ClassTag[T]): YamlDecoder[T] =
     new YamlDecoder[T] {
       override def construct(
           node: Node
-      )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] = {
-        val pf = f(settings)
-        if (node.tag == Tag.nullTag)
-          Left(
-            ConstructError.from(
-              s"""|Could't construct ${classTag.runtimeClass.getName} from null (${node.tag.value})
-                  |${node.pos.map(_.errorMsg).getOrElse("")}
-                  |""".stripMargin
-            )
-          )
-        else if (pf.isDefinedAt(node)) pf(node)
-        else
-          Left(
-            ConstructError.from(
-              s"""|Could't construct ${classTag.runtimeClass.getName} from ${node.tag.value}
-                  |${node.pos.map(_.errorMsg).getOrElse("")}
-                  |""".stripMargin
-            )
-          )
-      }
+      )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
+        if (node.tag != Tag.nullTag && pf.isDefinedAt(node)) pf(node)
+        else cannotConstruct(node)
     }
+
+  // The built-in decoders do what `apply` does, each for one kind of node, without building and
+  // matching a partial function on every call
+  private def forScalarNode[T](
+      f: ScalarNode => Either[ConstructError, T]
+  )(implicit classTag: ClassTag[T]): YamlDecoder[T] =
+    new YamlDecoder[T] {
+      override def construct(
+          node: Node
+      )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
+        node match {
+          case scalar: ScalarNode if scalar.tag != Tag.nullTag => f(scalar)
+          case _                                               => cannotConstruct(node)
+        }
+    }
+
+  private def forSequenceNode[T](
+      f: (SequenceNode, LoadSettings) => Either[ConstructError, T]
+  )(implicit classTag: ClassTag[T]): YamlDecoder[T] =
+    new YamlDecoder[T] {
+      override def construct(
+          node: Node
+      )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
+        node match {
+          case sequence: SequenceNode if sequence.tag != Tag.nullTag => f(sequence, settings)
+          case _                                                     => cannotConstruct(node)
+        }
+    }
+
+  private def forMappingNode[T](
+      f: (MappingNode, LoadSettings) => Either[ConstructError, T]
+  )(implicit classTag: ClassTag[T]): YamlDecoder[T] =
+    new YamlDecoder[T] {
+      override def construct(
+          node: Node
+      )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
+        node match {
+          case mapping: MappingNode if mapping.tag != Tag.nullTag => f(mapping, settings)
+          case _                                                  => cannotConstruct(node)
+        }
+    }
+
+  private def cannotConstruct[T](
+      node: Node
+  )(implicit classTag: ClassTag[T]): Left[ConstructError, T] = {
+    val from =
+      if (node.tag == Tag.nullTag) s"null (${node.tag.value})" else node.tag.value
+    Left(
+      ConstructError.from(
+        s"""|Could't construct ${classTag.runtimeClass.getName} from $from
+            |${node.pos.map(_.errorMsg).getOrElse("")}
+            |""".stripMargin
+      )
+    )
+  }
 
   private def cannotParse(value: Any, tpe: String, node: Node) = ConstructError.from(
     s"Cannot parse $value as $tpe",
@@ -161,17 +194,20 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     removeUnderscores(octal)
   }
 
-  implicit def forInt: YamlDecoder[Int] = YamlDecoder { case s @ ScalarNode(value, _) =>
+  implicit def forInt: YamlDecoder[Int] = forScalarNode { s =>
+    val value = s.value
     Try(java.lang.Integer.decode(normalizeInt(value)).toInt).toEither.left
       .map(ConstructError.from(_, "Int", s))
   }
 
-  implicit def forLong: YamlDecoder[Long] = YamlDecoder { case s @ ScalarNode(value, _) =>
+  implicit def forLong: YamlDecoder[Long] = forScalarNode { s =>
+    val value = s.value
     Try(java.lang.Long.decode(normalizeInt(value)).toLong).toEither.left
       .map(ConstructError.from(_, "Long", s))
   }
 
-  implicit def forDouble: YamlDecoder[Double] = YamlDecoder { case s @ ScalarNode(value, _) =>
+  implicit def forDouble: YamlDecoder[Double] = forScalarNode { s =>
+    val value = s.value
     if (isNaN(value)) {
       Right(Double.NaN)
     } else if (isPlusInfinity(value)) {
@@ -187,7 +223,8 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
   private def isNonFiniteFloat(value: String): Boolean =
     isNaN(value) || isPlusInfinity(value) || isMinusInfinity(value)
 
-  def forDoublePrecise: YamlDecoder[Double] = YamlDecoder { case s @ ScalarNode(value, _) =>
+  def forDoublePrecise: YamlDecoder[Double] = forScalarNode { s =>
+    val value = s.value
     forDouble.construct(s).flatMap { n =>
       val ns = n.toString
       if (ns == value || isNonFiniteFloat(value)) Right(n)
@@ -195,7 +232,8 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     }
   }
 
-  implicit def forFloat: YamlDecoder[Float] = YamlDecoder { case s @ ScalarNode(value, _) =>
+  implicit def forFloat: YamlDecoder[Float] = forScalarNode { s =>
+    val value = s.value
     if (isNaN(value)) {
       Right(Float.NaN)
     } else if (isPlusInfinity(value)) {
@@ -208,7 +246,8 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     }
   }
 
-  def forFloatPrecise: YamlDecoder[Float] = YamlDecoder { case s @ ScalarNode(value, _) =>
+  def forFloatPrecise: YamlDecoder[Float] = forScalarNode { s =>
+    val value = s.value
     forFloat.construct(s).flatMap { n =>
       val ns = n.toString
       if (ns == value || isNonFiniteFloat(value)) Right(n)
@@ -216,17 +255,20 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     }
   }
 
-  implicit def forShort: YamlDecoder[Short] = YamlDecoder { case s @ ScalarNode(value, _) =>
+  implicit def forShort: YamlDecoder[Short] = forScalarNode { s =>
+    val value = s.value
     Try(java.lang.Short.decode(normalizeInt(value)).toShort).toEither.left
       .map(ConstructError.from(_, "Short", s))
   }
 
-  implicit def forByte: YamlDecoder[Byte] = YamlDecoder { case s @ ScalarNode(value, _) =>
+  implicit def forByte: YamlDecoder[Byte] = forScalarNode { s =>
+    val value = s.value
     Try(java.lang.Byte.decode(normalizeInt(value)).toByte).toEither.left
       .map(ConstructError.from(_, "Byte", s))
   }
 
-  implicit def forBoolean: YamlDecoder[Boolean] = YamlDecoder { case s @ ScalarNode(value, _) =>
+  implicit def forBoolean: YamlDecoder[Boolean] = forScalarNode { s =>
+    val value = s.value
     if (value == "false" || value == "False" || value == "FALSE") {
       Right(false)
     } else if (value == "true" || value == "True" || value == "TRUE") {
@@ -236,15 +278,17 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     }
   }
 
-  implicit def forBigInt: YamlDecoder[BigInt] = YamlDecoder { case s @ ScalarNode(value, _) =>
+  implicit def forBigInt: YamlDecoder[BigInt] = forScalarNode { s =>
+    val value = s.value
     Try(BigInt(normalizeInt(value))).toEither.left
       .map(ConstructError.from(_, "BigInt", s))
   }
 
-  implicit def forBigDecimal: YamlDecoder[BigDecimal] = YamlDecoder {
-    case s @ ScalarNode(value, _) =>
-      Try(BigDecimal(removeUnderscores(value))).toEither.left
-        .map(ConstructError.from(_, "BigDecimal", s))
+  implicit def forBigDecimal: YamlDecoder[BigDecimal] = forScalarNode { s =>
+    val value = s.value
+
+    Try(BigDecimal(removeUnderscores(value))).toEither.left
+      .map(ConstructError.from(_, "BigDecimal", s))
   }
 
   /**
@@ -346,48 +390,42 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     }
   }
 
-  implicit def forList[T](implicit c: YamlDecoder[T]): YamlDecoder[List[T]] = withSettings {
-    settings =>
-      { case SequenceNode(nodes, _) => constructFromNodes[T](nodes, settings).map(_.toList) }
+  implicit def forList[T](implicit c: YamlDecoder[T]): YamlDecoder[List[T]] = forSequenceNode {
+    (node, settings) => constructFromNodes[T](node.nodes, settings).map(_.toList)
   }
 
-  implicit def forSeq[T](implicit c: YamlDecoder[T]): YamlDecoder[Seq[T]] = withSettings {
-    settings =>
-      { case SequenceNode(nodes, _) => constructFromNodes[T](nodes, settings) }
+  implicit def forSeq[T](implicit c: YamlDecoder[T]): YamlDecoder[Seq[T]] = forSequenceNode {
+    (node, settings) => constructFromNodes[T](node.nodes, settings)
   }
 
-  implicit def forSet[T](implicit c: YamlDecoder[T]): YamlDecoder[Set[T]] = withSettings {
-    settings =>
-      { case SequenceNode(nodes, _) => constructFromNodes[T](nodes, settings).map(_.toSet) }
+  implicit def forSet[T](implicit c: YamlDecoder[T]): YamlDecoder[Set[T]] = forSequenceNode {
+    (node, settings) => constructFromNodes[T](node.nodes, settings).map(_.toSet)
   }
 
   implicit def forMap[K, V](implicit
       keyDecoder: YamlDecoder[K],
       valueDecoder: YamlDecoder[V]
-  ): YamlDecoder[Map[K, V]] = withSettings { settings =>
-    { case MappingNode(mappings, _) =>
-      val decoded: Seq[
-        Either[ConstructError, (K, V)]
-      ] = mappings.toSeq
-        .map { case (key, value) =>
-          (keyDecoder.construct(key)(settings) -> valueDecoder.construct(value)(settings))
-        }
-        .map { case (key, value) =>
-          for {
-            k <- key
-            v <- value
-          } yield (k -> v)
-        }
-
-      decoded.partitionMap(identity) match {
-        case (lefts, _) if lefts.nonEmpty => Left(lefts.head)
-        case (_, rights)                  => Right(rights.toMap)
+  ): YamlDecoder[Map[K, V]] = forMappingNode { (node, settings) =>
+    val mappings = node.mappings
+    val decoded: Seq[
+      Either[ConstructError, (K, V)]
+    ] = mappings.toSeq
+      .map { case (key, value) =>
+        (keyDecoder.construct(key)(settings) -> valueDecoder.construct(value)(settings))
       }
+      .map { case (key, value) =>
+        for {
+          k <- key
+          v <- value
+        } yield (k -> v)
+      }
+
+    decoded.partitionMap(identity) match {
+      case (lefts, _) if lefts.nonEmpty => Left(lefts.head)
+      case (_, rights)                  => Right(rights.toMap)
     }
   }
 
-  implicit def forString: YamlDecoder[String] = YamlDecoder { case ScalarNode(value, _) =>
-    Right(value)
-  }
+  implicit def forString: YamlDecoder[String] = forScalarNode(scalar => Right(scalar.value))
 
 }
