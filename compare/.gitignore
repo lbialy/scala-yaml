@@ -1,0 +1,9 @@
+out/
+python/.venv/
+node/node_modules/
+go/bench
+rust/target/
+c/bench
+dotnet/bin/
+dotnet/obj/
+dotnet/out/

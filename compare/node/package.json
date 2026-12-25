@@ -1,0 +1,1 @@
+{"name":"scala-yaml-compare","private":true,"type":"module","dependencies":{"js-yaml":"^5.6.1","yaml":"^2.9.1"}}

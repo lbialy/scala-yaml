@@ -148,3 +148,19 @@ lazy val benchmarkNative = project
     nativeConfig ~= (_.withMode(Mode.releaseFull).withEmbedResources(true)),
     Compile / doc / sources := Seq.empty
   )
+
+// scala-yaml against other JVM YAML libraries on the same inputs (see compare/README.md).
+lazy val benchmarkCompare = project
+  .in(file("compare/jvm"))
+  .enablePlugins(JmhPlugin, NoPublishPlugin)
+  .dependsOn(core.jvm)
+  .settings(
+    crossScalaVersions := Seq(scala3Version),
+    libraryDependencies ++= List(
+      "org.yaml"                         % "snakeyaml"                % "2.7",
+      "org.snakeyaml"                    % "snakeyaml-engine"         % "3.2",
+      "com.fasterxml.jackson.dataformat" % "jackson-dataformat-yaml" % "2.23.1"
+    ),
+    Compile / unmanagedResourceDirectories += (benchmark / baseDirectory).value / "src" / "main" / "resources",
+    Compile / doc / sources := Seq.empty
+  )
