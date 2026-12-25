@@ -6,6 +6,7 @@
 | D2 non-finite/boolean regex | ACCEPTED ac721da | +33.8% | +24.6% | |
 | D3 forAny numbers | ACCEPTED e7a0ffc | +12.8% | +11.4% | |
 | D4 forMap loop (inline) | rejected | +6.2% | +24.0% | |
+| D5 forMap loop (method) | rejected | +6.6% | +21.4% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -26,6 +27,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D2 non-finite/boolean regex | ACCEPTED ac721da | +33.8% | +24.6% | |
 | D3 forAny numbers | ACCEPTED e7a0ffc | +12.8% | +11.4% | |
 | D4 forMap loop (inline) | rejected | +6.2% | +24.0% | |
+| D5 forMap loop (method) | rejected | +6.6% | +21.4% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -91,3 +93,13 @@ Native (5 rounds): score +24.00%; any: TC57 +32.2%, core +56.3%, dc +58.6% faste
 B/op -16% to -50%.
 Tests: pass (with `CollectionDecoderAgreementSuite`, which also passes on the old code).
 Notes: rejected on the JVM struct dc limit only. The gain is large, so retried in another form (D5).
+
+## D5 — the same loop in a private method — REJECTED (patch: rejected/D5.patch)
+Hypothesis: D4's JVM struct dc loss comes from how HotSpot inlines the larger partial function body.
+JVM (5 rounds):    score +6.63%; any: TC57 +18.3%, core +10.2%, dc +17.9% faster, geo -0.5%; struct: dc -4.9%
+(overlap), geo +1.1%. B/op -16% to -55%.
+Native (5 rounds): score +21.42%; any: TC57 +21.3%, core +52.0%, dc +55.9% faster; struct: dc +15.6% faster,
+geo **-4.6% B slower**. B/op -16% to -50%.
+Tests: pass.
+Notes: JVM struct dc is ~4% lower in all three runs (D4, D4b, D5), so that is real and the hypothesis is
+wrong. Native struct geo hardly uses `forMap` (likely binary layout). Retry after the decoder wrapper changes.

@@ -1,0 +1,58 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+index 6458cf0..4dd7190 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+@@ -346,6 +346,28 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+     }
+   }
+ 
++  // the entries are decoded in order, up to the first failure
++  private def constructFromEntries[K, V](mappings: Map[Node, Node], settings: LoadSettings)(implicit
++      keyDecoder: YamlDecoder[K],
++      valueDecoder: YamlDecoder[V]
++  ): Either[ConstructError, Map[K, V]] = {
++    val entries                 = mappings.iterator
++    val decoded                 = Map.newBuilder[K, V]
++    var failure: ConstructError = null
++    while ((failure eq null) && entries.hasNext) {
++      val (key, value) = entries.next()
++      keyDecoder.construct(key)(settings) match {
++        case Right(k) =>
++          valueDecoder.construct(value)(settings) match {
++            case Right(v)    => decoded += (k -> v)
++            case Left(error) => failure = error
++          }
++        case Left(error) => failure = error
++      }
++    }
++    if (failure eq null) Right(decoded.result()) else Left(failure)
++  }
++
+   implicit def forList[T](implicit c: YamlDecoder[T]): YamlDecoder[List[T]] = withSettings {
+     settings =>
+       { case SequenceNode(nodes, _) => constructFromNodes[T](nodes, settings).map(_.toList) }
+@@ -366,23 +388,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+       valueDecoder: YamlDecoder[V]
+   ): YamlDecoder[Map[K, V]] = withSettings { settings =>
+     { case MappingNode(mappings, _) =>
+-      val decoded: Seq[
+-        Either[ConstructError, (K, V)]
+-      ] = mappings.toSeq
+-        .map { case (key, value) =>
+-          (keyDecoder.construct(key)(settings) -> valueDecoder.construct(value)(settings))
+-        }
+-        .map { case (key, value) =>
+-          for {
+-            k <- key
+-            v <- value
+-          } yield (k -> v)
+-        }
+-
+-      decoded.partitionMap(identity) match {
+-        case (lefts, _) if lefts.nonEmpty => Left(lefts.head)
+-        case (_, rights)                  => Right(rights.toMap)
+-      }
++      constructFromEntries(mappings, settings)(keyDecoder, valueDecoder)
+     }
+   }
+ 
