@@ -11,6 +11,7 @@
 | checkpoint 1 | | | | +86.5% / +123.1% |
 | D7 forMap loop, after D6 | rejected | +9.0% | +23.3% | |
 | D8 sequence loop | rejected | +1.5% | +2.0% | |
+| D9 cached forAny | ACCEPTED 17ec3c5 | +2.1% | +2.1% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -36,6 +37,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | checkpoint 1 | | | | +86.5% / +123.1% |
 | D7 forMap loop, after D6 | rejected | +9.0% | +23.3% | |
 | D8 sequence loop | rejected | +1.5% | +2.0% | |
+| D9 cached forAny | ACCEPTED 17ec3c5 | +2.1% | +2.1% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -165,3 +167,10 @@ Native (5 rounds): score +1.97%; any: TC57 -0.9%, core -3.6% (overlap), dc -0.6%
 Tests: pass.
 Notes: the first 3-round run had cgmes-core B slower on both platforms. Gains on lists are real; the loss on
 `any docker-compose` (short lists) is JVM only. A List-only builder might avoid the factory dispatch.
+
+## D9 — forAny and its collection decoders built once — ACCEPTED 17ec3c5
+Hypothesis: `implicitly[YamlDecoder[Map[Any, Any]]]` builds new decoders per collection node.
+Change: `forAny` returns a lazily built instance holding its `Map` and `Seq` decoders. Signature unchanged.
+JVM:    score +2.11%; any: TC57 +6.5% (overlap), core +6.1% faster, others within 0.6%. B/op 0% to -9%.
+Native: score +2.11%; any: dc +4.5%, geo +6.5% faster, core -2.0% (overlap); struct within +3.8%. B/op 0% to -3%.
+Tests: pass.
