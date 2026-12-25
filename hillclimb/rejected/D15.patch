@@ -1,0 +1,61 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+index 9e165b7..c30066c 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+@@ -5,6 +5,7 @@ import scala.util.Try
+ 
+ import org.virtuslab.yaml.Node
+ import org.virtuslab.yaml.Node._
++import org.virtuslab.yaml.internal.load.compose.OrderedNodeMap
+ 
+ /**
+  * A type class that provides a conversion from a [[Node]] into given type [[T]]
+@@ -460,11 +461,9 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+       valueDecoder: YamlDecoder[V]
+   ): YamlDecoder[Map[K, V]] = forMappingNode { (node, settings) =>
+     // entries are decoded in order, up to the first failure
+-    val entries                 = node.mappings.iterator
+     val decoded                 = Map.newBuilder[K, V]
+     var failure: ConstructError = null
+-    while ((failure eq null) && entries.hasNext) {
+-      val (key, value) = entries.next()
++    def decode(key: Node, value: Node): Unit =
+       keyDecoder.construct(key)(settings) match {
+         case Right(k) =>
+           valueDecoder.construct(value)(settings) match {
+@@ -473,6 +472,20 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+           }
+         case Left(error) => failure = error
+       }
++    node.mappings match {
++      // a parsed mapping: read by index, which builds no tuple per entry
++      case parsed: OrderedNodeMap =>
++        var i = 0
++        while ((failure eq null) && i < parsed.size) {
++          decode(parsed.keyAt(i), parsed.valueAt(i))
++          i += 1
++        }
++      case mappings =>
++        val entries = mappings.iterator
++        while ((failure eq null) && entries.hasNext) {
++          val (key, value) = entries.next()
++          decode(key, value)
++        }
+     }
+     if (failure eq null) Right(decoded.result()) else Left(failure)
+   }
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
+index 98fbc84..ae9f297 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/load/compose/OrderedNodeMap.scala
+@@ -41,6 +41,10 @@ private[yaml] final class OrderedNodeMap private (
+     idx
+   }
+ 
++  /** The entry `i` of `0 until size`, in order, without the tuple that [[iterator]] builds. */
++  def keyAt(i: Int): Node   = entries(2 * i).asInstanceOf[Node]
++  def valueAt(i: Int): Node = entries(2 * i + 1).asInstanceOf[Node]
++
+   override def size: Int        = n
+   override def knownSize: Int   = n
+   override def isEmpty: Boolean = n == 0

@@ -18,6 +18,7 @@
 | checkpoint 2 | | | | +148.5% / +230.1% |
 | D13 cached scalar decoders | ACCEPTED 6fc3a62 | +0.6% | +0.7% | |
 | D14 error messages | ACCEPTED a7e28dc | +3.3% | +1.4% | |
+| D15 index loop over OrderedNodeMap | rejected | -0.6% | +8.6% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -50,6 +51,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | checkpoint 2 | | | | +148.5% / +230.1% |
 | D13 cached scalar decoders | ACCEPTED 6fc3a62 | +0.6% | +0.7% | |
 | D14 error messages | ACCEPTED a7e28dc | +3.3% | +1.4% | |
+| D15 index loop over OrderedNodeMap | rejected | -0.6% | +8.6% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -262,3 +264,11 @@ Tests: pass.
 Notes: the first 3-round run had Native struct geo -3.6% and CorpusBench node cgmes-core -2.3% "B slower",
 both with identical B/op; neither is slower by that rule on the 5-round run. Native parse benchmarks all read
 slightly low: to be watched at the next checkpoint.
+
+## D15 — forMap reads OrderedNodeMap by index — REJECTED (patch: rejected/D15.patch)
+Hypothesis: the iterator's tuple per entry (`OrderedNodeMap$$anon$1.next` 8% of Native any TC57).
+JVM:    score -0.57%; struct dc **-4.1% B slower**, B/op +2.7%; any TC57 +4.4% (overlap); others within 3.1%.
+Native: score +8.58%; any: TC57 +8.9%, core +19.8%, dc +27.3% faster, B/op -18% to -22%; any geo **-5.2% B slower**;
+struct dc +6.4%, geo -2.1%. CorpusBench 0% to +3.8%.
+Tests: pass.
+Notes: a real Native gain for maps, but it fails on the JVM. A Native-only path would need platform sources.
