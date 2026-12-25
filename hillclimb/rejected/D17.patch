@@ -1,0 +1,153 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/Tag.scala b/core/shared/src/main/scala/org/virtuslab/yaml/Tag.scala
+index fb26c1d..f5827ea 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/Tag.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/Tag.scala
+@@ -26,6 +26,15 @@ object Tag {
+   val seq: Tag        = CoreSchemaTag(s"${default}seq")
+   val map: Tag        = CoreSchemaTag(s"${default}map")
+ 
++  // `tag == nullTag`. The core tags share a long prefix, so `equals` reads most of two strings to
++  // tell them apart; a parsed node carries these very instances
++  private[yaml] def isNull(tag: Tag): Boolean =
++    if (
++      (tag eq str) || (tag eq map) || (tag eq seq) || (tag eq int) || (tag eq float) ||
++      (tag eq boolean)
++    ) false
++    else tag == nullTag
++
+   val corePrimitives   = Set(nullTag, boolean, int, float, str)
+   val coreSchemaValues = (corePrimitives ++ Set(seq, map)).map(_.value)
+ 
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+index 96b8508..80b4b6c 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+@@ -75,7 +75,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+       override def construct(
+           node: Node
+       )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
+-        if (!isNullTag(node.tag) && pf.isDefinedAt(node)) pf(node)
++        if (!Tag.isNull(node.tag) && pf.isDefinedAt(node)) pf(node)
+         else cannotConstruct(node)
+     }
+ 
+@@ -89,8 +89,8 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+           node: Node
+       )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
+         node match {
+-          case scalar: ScalarNode if !isNullTag(scalar.tag) => f(scalar)
+-          case _                                            => cannotConstruct(node)
++          case scalar: ScalarNode if !Tag.isNull(scalar.tag) => f(scalar)
++          case _                                             => cannotConstruct(node)
+         }
+     }
+ 
+@@ -102,8 +102,8 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+           node: Node
+       )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
+         node match {
+-          case sequence: SequenceNode if !isNullTag(sequence.tag) => f(sequence, settings)
+-          case _                                                  => cannotConstruct(node)
++          case sequence: SequenceNode if !Tag.isNull(sequence.tag) => f(sequence, settings)
++          case _                                                   => cannotConstruct(node)
+         }
+     }
+ 
+@@ -115,20 +115,11 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+           node: Node
+       )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
+         node match {
+-          case mapping: MappingNode if !isNullTag(mapping.tag) => f(mapping, settings)
+-          case _                                               => cannotConstruct(node)
++          case mapping: MappingNode if !Tag.isNull(mapping.tag) => f(mapping, settings)
++          case _                                                => cannotConstruct(node)
+         }
+     }
+ 
+-  // `tag == Tag.nullTag`. The core tags share a long prefix, so `equals` reads most of two strings
+-  // to tell them apart; a parsed node carries these very instances
+-  private def isNullTag(tag: Tag): Boolean =
+-    if (
+-      (tag eq Tag.str) || (tag eq Tag.map) || (tag eq Tag.seq) || (tag eq Tag.int) ||
+-      (tag eq Tag.float) || (tag eq Tag.boolean)
+-    ) false
+-    else tag == Tag.nullTag
+-
+   private def cannotConstruct[T](
+       node: Node
+   )(implicit classTag: ClassTag[T]): Left[ConstructError, T] = {
+@@ -421,7 +412,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+       override def construct(
+           node: Node
+       )(implicit settings: LoadSettings): Either[ConstructError, Option[T]] =
+-        if (isNullTag(node.tag)) Right(None)
++        if (Tag.isNull(node.tag)) Right(None)
+         else c.construct(node).map(Option(_))
+     }
+ 
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/internal/derivation/runtime/YamlDerivationUtils.scala b/core/shared/src/main/scala/org/virtuslab/yaml/internal/derivation/runtime/YamlDerivationUtils.scala
+index 69e517e..6cc330c 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/internal/derivation/runtime/YamlDerivationUtils.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/internal/derivation/runtime/YamlDerivationUtils.scala
+@@ -344,7 +344,7 @@ object YamlDerivationUtils {
+       case Some(range) => range.errorMsg
+       case None        => ""
+     }
+-    if (node.tag == Tag.nullTag)
++    if (Tag.isNull(node.tag))
+       ConstructError.from(
+         s"Could't construct $className from null (${node.tag.value})\n$position\n"
+       )
+@@ -354,29 +354,29 @@ object YamlDerivationUtils {
+   /** The item nodes of a sequence; fails as scala-yaml's collection decoders for anything else (a null included). */
+   def sequenceNodes(node: Node, className: String): Seq[Node] =
+     node match {
+-      case SequenceNode(nodes, tag) if tag != Tag.nullTag => nodes
++      case SequenceNode(nodes, tag) if !Tag.isNull(tag) => nodes
+       case other => throw new CollectionBuildException(cannotConstruct(className, other))
+     }
+ 
+   /** The entries of a mapping; fails as scala-yaml's `YamlDecoder.forMap` for anything else (a null included). */
+   def mappingEntries(node: Node, className: String): Map[Node, Node] =
+     node match {
+-      case MappingNode(mappings, tag) if tag != Tag.nullTag => mappings
++      case MappingNode(mappings, tag) if !Tag.isNull(tag) => mappings
+       case other => throw new CollectionBuildException(cannotConstruct(className, other))
+     }
+ 
+   /** A `String` map key, as scala-yaml's `YamlDecoder.forString` reads it: a scalar that is not a null. */
+   def stringKey(keyNode: Node): String =
+     keyNode match {
+-      case ScalarNode(value, tag) if tag != Tag.nullTag => value
++      case ScalarNode(value, tag) if !Tag.isNull(tag) => value
+       case other => throw new CollectionBuildException(cannotConstruct("java.lang.String", other))
+     }
+ 
+   /** A map key's scalar value: a scalar that is not a null (else scala-yaml's failure for the key's class). */
+   def keyScalar(keyNode: Node, className: String): Either[ConstructError, String] =
+     keyNode match {
+-      case ScalarNode(value, tag) if tag != Tag.nullTag => Right(value)
+-      case other                                        => Left(cannotConstruct(className, other))
++      case ScalarNode(value, tag) if !Tag.isNull(tag) => Right(value)
++      case other                                      => Left(cannotConstruct(className, other))
+     }
+ 
+   /** A map key read with a key decoder (`YamlKeyDecoder`); a failure without a position is reported at the key. */
+@@ -386,7 +386,7 @@ object YamlDerivationUtils {
+       codec: org.virtuslab.yaml.YamlKeyDecoder[K]
+   ): Either[ConstructError, K] =
+     keyNode match {
+-      case ScalarNode(value, tag) if tag != Tag.nullTag =>
++      case ScalarNode(value, tag) if !Tag.isNull(tag) =>
+         codec.decodeKey(value) match {
+           case Left(error) if error.node.forall(_.pos.isEmpty) =>
+             Left(error.copy(node = Some(keyNode)))
+@@ -661,7 +661,7 @@ object YamlDerivationUtils {
+         Left(ConstructError.from(s"Cannot parse '$raw' as BigInt", node))
+     }
+ 
+-  def isNullNode(node: Node): Boolean = node.tag == Tag.nullTag
++  def isNullNode(node: Node): Boolean = Tag.isNull(node.tag)
+ 
+   def nodeToYaml(node: Node): String = {
+     import org.virtuslab.yaml.*

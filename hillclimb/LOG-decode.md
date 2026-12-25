@@ -20,6 +20,7 @@
 | D14 error messages | ACCEPTED a7e28dc | +3.3% | +1.4% | |
 | D15 index loop over OrderedNodeMap | rejected | -0.6% | +8.6% | |
 | D16 no Try in number decoders | ACCEPTED e673582 | -0.2% | +1.0% | |
+| D17 tag identity in derivation | rejected | -0.8% | -1.8% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -54,6 +55,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D14 error messages | ACCEPTED a7e28dc | +3.3% | +1.4% | |
 | D15 index loop over OrderedNodeMap | rejected | -0.6% | +8.6% | |
 | D16 no Try in number decoders | ACCEPTED e673582 | -0.2% | +1.0% | |
+| D17 tag identity in derivation | rejected | -0.8% | -1.8% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -282,3 +284,12 @@ JVM:    score -0.16%; all overlap except any geo +2.4% faster (-1.8% to +0.4% el
 Native: score +1.01%; struct geo +4.9% faster, B/op -5.1%; others overlap (-1.1% to +1.3%).
 Tests: pass.
 Notes: a small win, just over the +1% bar.
+
+## D17 — derived decoders compare tags by identity too — REJECTED (patch: rejected/D17.patch)
+Hypothesis: `CoreSchemaTag.equals` is still 2.4% of JVM struct dc (null checks in `YamlDerivationUtils`).
+Change: D10's `isNullTag` moved to `Tag.isNull` and used in the derivation runtime.
+JVM:    score -0.82%; all overlap (-1.4% to +0.2%).
+Native: score -1.84%; any TC57 -3.1%, dc -2.7%, struct geo -1.6% "B slower".
+Tests: pass.
+Notes: slower even where no derived decoder runs; moving the helper out of `YamlDecoder` probably costs a
+module access on Native (not verified).
