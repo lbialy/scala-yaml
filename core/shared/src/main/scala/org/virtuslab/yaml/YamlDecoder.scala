@@ -107,9 +107,13 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     tpe
   )
 
+  // `replaceAll` would compile a regex on every call
+  private def removeUnderscores(string: String): String =
+    if (string.indexOf('_') < 0) string else string.replace("_", "")
+
   private def normalizeInt(string: String): String = {
     val octal = if (string.startsWith("0o")) string.stripPrefix("0o").prepended('0') else string
-    octal.replaceAll("_", "")
+    removeUnderscores(octal)
   }
 
   implicit def forInt: YamlDecoder[Int] = YamlDecoder { case s @ ScalarNode(value, _) =>
@@ -130,7 +134,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     } else if (Tag.minusInfinity.matches(value)) {
       Right(Double.NegativeInfinity)
     } else {
-      Try(java.lang.Double.parseDouble(value.replaceAll("_", ""))).toEither.left
+      Try(java.lang.Double.parseDouble(removeUnderscores(value))).toEither.left
         .map(ConstructError.from(_, "Double", s))
     }
   }
@@ -154,7 +158,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     } else if (Tag.minusInfinity.matches(value)) {
       Right(Float.NegativeInfinity)
     } else {
-      Try(java.lang.Float.parseFloat(value.replaceAll("_", ""))).toEither.left
+      Try(java.lang.Float.parseFloat(removeUnderscores(value))).toEither.left
         .map(ConstructError.from(_, "Float", s))
     }
   }
@@ -194,7 +198,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
 
   implicit def forBigDecimal: YamlDecoder[BigDecimal] = YamlDecoder {
     case s @ ScalarNode(value, _) =>
-      Try(BigDecimal(value.replaceAll("_", ""))).toEither.left
+      Try(BigDecimal(removeUnderscores(value))).toEither.left
         .map(ConstructError.from(_, "BigDecimal", s))
   }
 
