@@ -21,6 +21,7 @@
 | D15 index loop over OrderedNodeMap | rejected | -0.6% | +8.6% | |
 | D16 no Try in number decoders | ACCEPTED e673582 | -0.2% | +1.0% | |
 | D17 tag identity in derivation | rejected | -0.8% | -1.8% | |
+| D18 index loop in fieldNodes | rejected | -1.3% | +1.3% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -56,6 +57,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D15 index loop over OrderedNodeMap | rejected | -0.6% | +8.6% | |
 | D16 no Try in number decoders | ACCEPTED e673582 | -0.2% | +1.0% | |
 | D17 tag identity in derivation | rejected | -0.8% | -1.8% | |
+| D18 index loop in fieldNodes | rejected | -1.3% | +1.3% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -293,3 +295,10 @@ Native: score -1.84%; any TC57 -3.1%, dc -2.7%, struct geo -1.6% "B slower".
 Tests: pass.
 Notes: slower even where no derived decoder runs; moving the helper out of `YamlDecoder` probably costs a
 module access on Native (not verified).
+
+## D18 — fieldNodes reads parsed mappings by index — REJECTED (patch: rejected/D18.patch)
+Hypothesis: `fieldNodes` is 20% of Native struct dc, half of it the iterator's tuple per entry.
+JVM:    score -1.30%; any TC57 -5.1% and struct dc -2.8% "B slower", others overlap; struct dc B/op +1.1%.
+Native: score +1.26%; struct dc +9.3% faster (B/op -12%), struct geo -1.6% "B slower", others overlap.
+Tests: pass.
+Notes: like D15, a real Native gain that the JVM does not share: HotSpot already removes the tuple there.
