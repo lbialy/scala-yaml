@@ -1,42 +1,57 @@
 # Decode performance log (round 4)
 
-**Status 2026-12-25: BLOCKED at session start (brief step 3). No experiments run.**
-
-| Experiment | Verdict | JVM score | Native score | Against START |
+| Experiment | Verdict | JVM score | Native score | Against START (JVM / Native) |
 |---|---|---|---|---|
-| (none) | | | | |
+| D1 underscores regex | ACCEPTED 724967d | +12.2% | +50.6% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
-## Blocker: the SMH library is not on this box
+## Session start (2026-12-25)
 
-`sbt benchmarkNative/nativeLink` fails in `benchmarkNative / update`:
+- First attempt was blocked: the SMH library was missing from `~/.ivy2/local`. The maintainer added it, and
+  `benchmarkNative/nativeLink` then worked.
+- Tools: Temurin 21.0.13.1 (Adoptium apt repository), clang 18.1.3, libgc-dev, Node 18, zip, sbt-launch 1.13.2
+  from Maven Central behind a wrapper (`~/.local/bin/sbt`).
+- Green check at START: all pass. The brief's one-line sbt command fails in `benchmark/testOnly`, because
+  `++2.13.18` stays in effect for the commands after it, so the 2.13 test goes last.
 
-```
-Error downloading io.github.wojciechmazur:microbench_native0.5_3:1.0.2-83744bb
-  not found: /home/agent/.ivy2/localio.github.wojciechmazur/microbench_native0.5_3/1.0.2-83744bb/ivys/ivy.xml
-  not found: https://repo1.maven.org/maven2/io/github/wojciechmazur/microbench_native0.5_3/1.0.2-83744bb/microbench_native0.5_3-1.0.2-83744bb.pom
-```
+### A/A noise (3 rounds) and starting throughput (ops/s)
 
-The brief says it was put in `~/.ivy2/local`. That directory did not exist before the first sbt run, and
-a filesystem search found no copy of the library.
+| Benchmark | JVM ops/s | JVM A/A | Native ops/s | Native A/A |
+|---|---|---|---|---|
+| D1 underscores regex | ACCEPTED 724967d | +12.2% | +50.6% | |
+| any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
+| any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
+| any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
+| any geo | 1608 | +0.2% | 389 | +1.3% |
+| struct docker-compose | 113300 | +0.0% | 49390 | +0.6% |
+| struct geo | 3922 | -2.4% | 521 | +1.3% |
+| **score** | | +0.4% | | +0.7% |
 
-**To unblock**, either:
-- copy `io.github.wojciechmazur/` (from a machine that has published it) into `/home/agent/.ivy2/local/`
-  (the build names `microbench`; `benchmark-native/README.md` also publishes `interface` and `runtime`), or
-- allow cloning `github.com/WojciechMazur/scala-benchmark` at `83744bb` and publishing it here, as
-  `benchmark-native/README.md` describes. The current security rules forbid that clone.
+JVM B/op also moves in A/A runs (up to 1.7% on TC57CIM / cgmes-core), so a JVM B/op change under 2% on those
+is noise. Parsing baselines (1 round) are in `perf/out/ab/base-{jvm,native}` on the box.
 
-Then restart the session at step 3.
+### Profile (async-profiler on the JVM, perf on Native)
 
-## Session start
+- **struct geo**: Native ~39% compiling the regex in `replaceAll("_", "")`, ~21% regex matching
+  (`Tag.nan` / `.inf`). JVM: `Pattern.compile`, `Matcher` and `Pattern$*.match` dominate the self time.
+- **any geo**: same regex costs (34% / 17% on Native), plus the failing Float attempt before Double.
+- **any docker-compose**: `normalizeInt` 12% (Native); `Map` building; itable stubs and `String.equals` (JVM).
+- **any TC57CIM / cgmes-core**: allocation and GC, `OrderedNodeMap` iteration, `HashMap` building,
+  `List.prependedAll`/`map` in `forMap`.
+- **struct docker-compose**: `normalizeInt` 15% (Native), `fieldNodes` 11%, regex compile 10%.
 
-1. Tools: done. Temurin 21.0.13.1 (added the Adoptium apt repository and its key), clang 18.1.3,
-   libgc-dev, Node 18.19.1, zip. sbt: `sbt-launch-1.13.2.jar` from Maven Central (SHA-1 checked) with a
-   small wrapper at `~/.local/bin/sbt` that accepts `-batch`; it is not the official sbt script.
-2. Branch: done. `perf/decode-climb` at START. It is two commits ahead of `main` (`e4f6c34`), although
-   the brief says it equals `main` at the start of the round.
-3. Native link: **failed**, see above.
-4. Green check: not run.
-5. Noise calibration and baselines: not run.
-6. Profiling: not run.
+## Experiments
+
+## D1 — no regex for removing underscores — ACCEPTED 724967d
+Hypothesis: `replaceAll("_", "")` compiles a regex per numeric scalar (39% of struct geo on Native).
+Change: `removeUnderscores` in `YamlDecoder.scala` (`indexOf`, then literal `replace`). New
+`ScalarDecoderAgreementSuite` compares all built-in scalar decoders and `forAny` with a copy of the old code.
+JVM (5 rounds): score +12.19%; any: TC57 -0.2%, core -1.6%, dc +2.5% (overlap), geo +29.7% faster; struct:
+dc +3.3% (overlap), geo +47.9% faster. B/op: geo -32% / -44%, dc -5% / -7%, TC57 +1.9%, core +4.3% (see notes).
+Native (5 rounds): score +50.60%; any: TC57 -2.0% (overlap), core -0.9% (overlap), dc +16.1%, geo +150.8%;
+struct: dc +22.9%, geo +235.6%. B/op -1% to -76%.
+Tests: pass.
+Notes: the first 3-round run read Native TC57 -2.7% "B slower", so I used the one 5-round re-measure.
+The JVM B/op rise on cgmes-core is not real: B/op is bimodal per fork (1616618 or 1703818) on both sides
+and in the A/A run; TC57 varies 29.0-30.9M the same way. **Judge JVM B/op on those two against Native's.**
