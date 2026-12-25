@@ -203,19 +203,26 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     removeUnderscores(octal)
   }
 
-  implicit def forInt: YamlDecoder[Int] = forScalarNode { s =>
+  implicit def forInt: YamlDecoder[Int] = intDecoder
+
+  // the built-in scalar decoders are built once, not on every summon
+  private lazy val intDecoder: YamlDecoder[Int] = forScalarNode { s =>
     val value = s.value
     Try(java.lang.Integer.decode(normalizeInt(value)).toInt).toEither.left
       .map(ConstructError.from(_, "Int", s))
   }
 
-  implicit def forLong: YamlDecoder[Long] = forScalarNode { s =>
+  implicit def forLong: YamlDecoder[Long] = longDecoder
+
+  private lazy val longDecoder: YamlDecoder[Long] = forScalarNode { s =>
     val value = s.value
     Try(java.lang.Long.decode(normalizeInt(value)).toLong).toEither.left
       .map(ConstructError.from(_, "Long", s))
   }
 
-  implicit def forDouble: YamlDecoder[Double] = forScalarNode { s =>
+  implicit def forDouble: YamlDecoder[Double] = doubleDecoder
+
+  private lazy val doubleDecoder: YamlDecoder[Double] = forScalarNode { s =>
     val value = s.value
     if (isNaN(value)) {
       Right(Double.NaN)
@@ -232,7 +239,9 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
   private def isNonFiniteFloat(value: String): Boolean =
     isNaN(value) || isPlusInfinity(value) || isMinusInfinity(value)
 
-  def forDoublePrecise: YamlDecoder[Double] = forScalarNode { s =>
+  def forDoublePrecise: YamlDecoder[Double] = doublePreciseDecoder
+
+  private lazy val doublePreciseDecoder: YamlDecoder[Double] = forScalarNode { s =>
     val value = s.value
     forDouble.construct(s).flatMap { n =>
       val ns = n.toString
@@ -241,7 +250,9 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     }
   }
 
-  implicit def forFloat: YamlDecoder[Float] = forScalarNode { s =>
+  implicit def forFloat: YamlDecoder[Float] = floatDecoder
+
+  private lazy val floatDecoder: YamlDecoder[Float] = forScalarNode { s =>
     val value = s.value
     if (isNaN(value)) {
       Right(Float.NaN)
@@ -255,7 +266,9 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     }
   }
 
-  def forFloatPrecise: YamlDecoder[Float] = forScalarNode { s =>
+  def forFloatPrecise: YamlDecoder[Float] = floatPreciseDecoder
+
+  private lazy val floatPreciseDecoder: YamlDecoder[Float] = forScalarNode { s =>
     val value = s.value
     forFloat.construct(s).flatMap { n =>
       val ns = n.toString
@@ -264,19 +277,25 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     }
   }
 
-  implicit def forShort: YamlDecoder[Short] = forScalarNode { s =>
+  implicit def forShort: YamlDecoder[Short] = shortDecoder
+
+  private lazy val shortDecoder: YamlDecoder[Short] = forScalarNode { s =>
     val value = s.value
     Try(java.lang.Short.decode(normalizeInt(value)).toShort).toEither.left
       .map(ConstructError.from(_, "Short", s))
   }
 
-  implicit def forByte: YamlDecoder[Byte] = forScalarNode { s =>
+  implicit def forByte: YamlDecoder[Byte] = byteDecoder
+
+  private lazy val byteDecoder: YamlDecoder[Byte] = forScalarNode { s =>
     val value = s.value
     Try(java.lang.Byte.decode(normalizeInt(value)).toByte).toEither.left
       .map(ConstructError.from(_, "Byte", s))
   }
 
-  implicit def forBoolean: YamlDecoder[Boolean] = forScalarNode { s =>
+  implicit def forBoolean: YamlDecoder[Boolean] = booleanDecoder
+
+  private lazy val booleanDecoder: YamlDecoder[Boolean] = forScalarNode { s =>
     val value = s.value
     if (value == "false" || value == "False" || value == "FALSE") {
       Right(false)
@@ -287,13 +306,17 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     }
   }
 
-  implicit def forBigInt: YamlDecoder[BigInt] = forScalarNode { s =>
+  implicit def forBigInt: YamlDecoder[BigInt] = bigIntDecoder
+
+  private lazy val bigIntDecoder: YamlDecoder[BigInt] = forScalarNode { s =>
     val value = s.value
     Try(BigInt(normalizeInt(value))).toEither.left
       .map(ConstructError.from(_, "BigInt", s))
   }
 
-  implicit def forBigDecimal: YamlDecoder[BigDecimal] = forScalarNode { s =>
+  implicit def forBigDecimal: YamlDecoder[BigDecimal] = bigDecimalDecoder
+
+  private lazy val bigDecimalDecoder: YamlDecoder[BigDecimal] = forScalarNode { s =>
     val value = s.value
 
     Try(BigDecimal(removeUnderscores(value))).toEither.left
@@ -447,6 +470,8 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     if (failure eq null) Right(decoded.result()) else Left(failure)
   }
 
-  implicit def forString: YamlDecoder[String] = forScalarNode(scalar => Right(scalar.value))
+  implicit def forString: YamlDecoder[String] = stringDecoder
+
+  private lazy val stringDecoder: YamlDecoder[String] = forScalarNode(scalar => Right(scalar.value))
 
 }
