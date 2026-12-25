@@ -6,7 +6,7 @@ the `org.openjdk.jmh` annotations on Native, derives each benchmark's harness at
 JMH's command-line options and writes JMH's JSON (with an extra `native` key).
 
 This module has no benchmarks of its own: it compiles the sources and resources of `benchmark/`
-(`CorpusBench`, `ParsingBench`, `ComposeBench`) plus one entry point,
+(`CorpusBench`, `ParsingBench`, `ComposeBench`, `DecodeAnyBench`, `DecodeStructBench`) plus one entry point,
 [`NativeBenchMain`](src/main/scala/org/virtuslab/yaml/benchmark/NativeBenchMain.scala).
 
 ## Getting it to compile

@@ -10,5 +10,11 @@ import microbench.suite
  */
 object NativeBenchMain {
   def main(args: Array[String]): Unit =
-    run(args.toSeq)(suite[CorpusBench], suite[ParsingBench], suite[ComposeBench])
+    run(args.toSeq)(
+      suite[CorpusBench],
+      suite[ParsingBench],
+      suite[ComposeBench],
+      suite[DecodeAnyBench],
+      suite[DecodeStructBench]
+    )
 }
