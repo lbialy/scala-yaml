@@ -7,6 +7,7 @@
 | D3 forAny numbers | ACCEPTED e7a0ffc | +12.8% | +11.4% | |
 | D4 forMap loop (inline) | rejected | +6.2% | +24.0% | |
 | D5 forMap loop (method) | rejected | +6.6% | +21.4% | |
+| D6 no PartialFunction per call | ACCEPTED 36311d1 | +11.1% | +4.0% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -28,6 +29,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D3 forAny numbers | ACCEPTED e7a0ffc | +12.8% | +11.4% | |
 | D4 forMap loop (inline) | rejected | +6.2% | +24.0% | |
 | D5 forMap loop (method) | rejected | +6.6% | +21.4% | |
+| D6 no PartialFunction per call | ACCEPTED 36311d1 | +11.1% | +4.0% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -103,3 +105,13 @@ geo **-4.6% B slower**. B/op -16% to -50%.
 Tests: pass.
 Notes: JVM struct dc is ~4% lower in all three runs (D4, D4b, D5), so that is real and the hypothesis is
 wrong. Native struct geo hardly uses `forMap` (likely binary layout). Retry after the decoder wrapper changes.
+
+## D6 — built-in decoders without a partial function per call — ACCEPTED 36311d1
+Hypothesis: `withSettings` builds a `PartialFunction` per `construct`, and matches twice.
+Change: `forScalarNode` / `forSequenceNode` / `forMappingNode` in `YamlDecoder.scala`; public `apply`/`from`
+keep their behaviour. No public API change. `CollectionDecoderAgreementSuite` added (passes on old code too).
+JVM:    score +11.08%; any: TC57 +6.6%, core +3.5%, dc +5.4% faster, geo +3.1% (overlap); struct: dc +25.4%,
+geo +25.0% faster. B/op -14% to +1.2% (any dc: forks of one side alone take 38056 or 38696 B).
+Native: score +4.00%; any: TC57 +7.2%, core +4.7%, dc +4.5% faster, geo +0.0%; struct: dc +2.4% (overlap),
+geo +5.5% faster. B/op -4% to -10%.
+Tests: pass.
