@@ -75,7 +75,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
       override def construct(
           node: Node
       )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
-        if (node.tag != Tag.nullTag && pf.isDefinedAt(node)) pf(node)
+        if (!isNullTag(node.tag) && pf.isDefinedAt(node)) pf(node)
         else cannotConstruct(node)
     }
 
@@ -89,8 +89,8 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
           node: Node
       )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
         node match {
-          case scalar: ScalarNode if scalar.tag != Tag.nullTag => f(scalar)
-          case _                                               => cannotConstruct(node)
+          case scalar: ScalarNode if !isNullTag(scalar.tag) => f(scalar)
+          case _                                            => cannotConstruct(node)
         }
     }
 
@@ -102,8 +102,8 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
           node: Node
       )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
         node match {
-          case sequence: SequenceNode if sequence.tag != Tag.nullTag => f(sequence, settings)
-          case _                                                     => cannotConstruct(node)
+          case sequence: SequenceNode if !isNullTag(sequence.tag) => f(sequence, settings)
+          case _                                                  => cannotConstruct(node)
         }
     }
 
@@ -115,10 +115,19 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
           node: Node
       )(implicit settings: LoadSettings = LoadSettings.empty): Either[ConstructError, T] =
         node match {
-          case mapping: MappingNode if mapping.tag != Tag.nullTag => f(mapping, settings)
-          case _                                                  => cannotConstruct(node)
+          case mapping: MappingNode if !isNullTag(mapping.tag) => f(mapping, settings)
+          case _                                               => cannotConstruct(node)
         }
     }
+
+  // `tag == Tag.nullTag`. The core tags share a long prefix, so `equals` reads most of two strings
+  // to tell them apart; a parsed node carries these very instances
+  private def isNullTag(tag: Tag): Boolean =
+    if (
+      (tag eq Tag.str) || (tag eq Tag.map) || (tag eq Tag.seq) || (tag eq Tag.int) ||
+      (tag eq Tag.float) || (tag eq Tag.boolean)
+    ) false
+    else tag == Tag.nullTag
 
   private def cannotConstruct[T](
       node: Node
@@ -344,6 +353,10 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
       seqDecoder.construct(node)
 
     def construct(node: Node)(implicit settings: LoadSettings = LoadSettings.empty) = node match {
+      // the most frequent nodes first, by the identity of their tag (see `isNullTag`)
+      case scalar: ScalarNode if scalar.tag eq Tag.str       => Right(scalar.value)
+      case mapping: MappingNode if mapping.tag eq Tag.map    => constructMap(mapping)
+      case sequence: SequenceNode if sequence.tag eq Tag.seq => constructSeq(sequence)
       case ScalarNode(_, Tag.nullTag) =>
         Right(None)
       case node @ ScalarNode(_, Tag.boolean) =>
@@ -381,7 +394,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
       override def construct(
           node: Node
       )(implicit settings: LoadSettings): Either[ConstructError, Option[T]] =
-        if (node.tag == Tag.nullTag) Right(None)
+        if (isNullTag(node.tag)) Right(None)
         else c.construct(node).map(Option(_))
     }
 
