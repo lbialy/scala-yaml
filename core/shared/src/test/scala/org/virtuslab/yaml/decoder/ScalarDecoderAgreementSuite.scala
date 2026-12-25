@@ -258,7 +258,9 @@ class ScalarDecoderAgreementSuite extends munit.FunSuite {
       "0" * 30 + "1",
       "1_" * 40
     )
-    integers ++ signed ++ based ++ floats ++ words
+    val boundaries =
+      List("-129", "-32769", "-2147483649", "-9223372036854775809", "+128", "-999999999999999999")
+    integers ++ boundaries ++ signed ++ based ++ floats ++ words
   }
 
   private val alphabet = "0123456789+-._eExXobnaifNAIFtrul #~١"

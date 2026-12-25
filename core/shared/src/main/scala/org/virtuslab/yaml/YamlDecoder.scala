@@ -130,6 +130,32 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
   private def isMinusInfinity(value: String): Boolean =
     mayBeNonFinite(value) && (value == "-.inf" || value == "-.Inf" || value == "-.INF")
 
+  // For an optionally signed run of at most 18 ASCII digits with no leading zero (which would make
+  // it octal): the value as the narrowest of Byte, Short, Int and Long, as `Byte.decode` and its
+  // siblings read it. `null` for anything else.
+  private def plainDecimal(value: String): Any = {
+    val length = value.length
+    val sign   = if (length > 0) value.charAt(0) else ' '
+    var i      = if (sign == '-' || sign == '+') 1 else 0
+    val digits = length - i
+    if (digits < 1 || digits > 18 || (digits > 1 && value.charAt(i) == '0')) null
+    else {
+      var number = 0L
+      while (i < length && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
+        number = number * 10 + (value.charAt(i) - '0')
+        i += 1
+      }
+      if (i < length) null
+      else {
+        if (sign == '-') number = -number
+        if (number.toByte == number) number.toByte
+        else if (number.toShort == number) number.toShort
+        else if (number.toInt == number) number.toInt
+        else number
+      }
+    }
+  }
+
   private def normalizeInt(string: String): String = {
     val octal = if (string.startsWith("0o")) string.stripPrefix("0o").prepended('0') else string
     removeUnderscores(octal)
@@ -227,6 +253,41 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
    * shape (`Map[Any, Any]` or `Seq[Any]`) and a scalar is an error.
    */
   implicit def forAny: YamlDecoder[Any] = new YamlDecoder[Any] {
+    // the narrowest of the integer types that reads the value
+    private def constructInt(node: Node)(implicit settings: LoadSettings) =
+      forByte
+        .widen[Any]
+        .orElse(forShort.widen)
+        .orElse(forInt.widen)
+        .orElse(forLong.widen)
+        .orElse(forBigInt.widen)
+        .construct(node)
+
+    // Float or Double when it prints as it was written, otherwise BigDecimal; like
+    // `forFloatPrecise.orElse(forDoublePrecise).orElse(forBigDecimal)`, without building the errors
+    // of the types that are passed over
+    private def constructFloat(node: ScalarNode)(implicit
+        settings: LoadSettings
+    ): Either[ConstructError, Any] = {
+      val value = node.value
+      if (isNaN(value)) Right(Float.NaN)
+      else if (isPlusInfinity(value)) Right(Float.PositiveInfinity)
+      else if (isMinusInfinity(value)) Right(Float.NegativeInfinity)
+      else {
+        val digits      = removeUnderscores(value)
+        var result: Any = null
+        try {
+          val float = java.lang.Float.parseFloat(digits)
+          if (float.toString == value) result = float
+          else {
+            val double = java.lang.Double.parseDouble(digits)
+            if (double.toString == value) result = double
+          }
+        } catch { case _: NumberFormatException => }
+        if (result != null) Right(result) else forBigDecimal.construct(node)
+      }
+    }
+
     private def constructMap(node: Node)(implicit settings: LoadSettings) =
       implicitly[YamlDecoder[Map[Any, Any]]].construct(node)
     private def constructSeq(node: Node)(implicit settings: LoadSettings) =
@@ -237,20 +298,10 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
         Right(None)
       case node @ ScalarNode(_, Tag.boolean) =>
         forBoolean.construct(node)
-      case node @ ScalarNode(_, Tag.int) =>
-        forByte
-          .widen[Any]
-          .orElse(forShort.widen)
-          .orElse(forInt.widen)
-          .orElse(forLong.widen)
-          .orElse(forBigInt.widen)
-          .construct(node)
-      case node @ ScalarNode(_, Tag.float) =>
-        forFloatPrecise
-          .widen[Any]
-          .orElse(forDoublePrecise.widen)
-          .orElse(forBigDecimal.widen)
-          .construct(node)
+      case node @ ScalarNode(value, Tag.int) =>
+        val number = plainDecimal(value)
+        if (number != null) Right(number) else constructInt(node)
+      case node @ ScalarNode(_, Tag.float) => constructFloat(node)
       case ScalarNode(value, Tag.str) =>
         Right(value)
       case MappingNode(_, Tag.map)  => constructMap(node)
