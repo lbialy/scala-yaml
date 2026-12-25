@@ -1,0 +1,42 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+index 6458cf0..1be6fee 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+@@ -366,23 +366,22 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+       valueDecoder: YamlDecoder[V]
+   ): YamlDecoder[Map[K, V]] = withSettings { settings =>
+     { case MappingNode(mappings, _) =>
+-      val decoded: Seq[
+-        Either[ConstructError, (K, V)]
+-      ] = mappings.toSeq
+-        .map { case (key, value) =>
+-          (keyDecoder.construct(key)(settings) -> valueDecoder.construct(value)(settings))
++      // entries are decoded in order, up to the first failure
++      val entries                                  = mappings.iterator
++      val decoded                                  = Map.newBuilder[K, V]
++      var failure: Either[ConstructError, Nothing] = null
++      while ((failure eq null) && entries.hasNext) {
++        val (key, value) = entries.next()
++        keyDecoder.construct(key)(settings) match {
++          case Right(k) =>
++            valueDecoder.construct(value)(settings) match {
++              case Right(v)    => decoded += (k -> v)
++              case Left(error) => failure = Left(error)
++            }
++          case Left(error) => failure = Left(error)
+         }
+-        .map { case (key, value) =>
+-          for {
+-            k <- key
+-            v <- value
+-          } yield (k -> v)
+-        }
+-
+-      decoded.partitionMap(identity) match {
+-        case (lefts, _) if lefts.nonEmpty => Left(lefts.head)
+-        case (_, rights)                  => Right(rights.toMap)
+       }
++      if (failure eq null) Right(decoded.result()) else failure
+     }
+   }
+ 

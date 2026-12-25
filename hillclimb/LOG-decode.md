@@ -5,6 +5,7 @@
 | D1 underscores regex | ACCEPTED 724967d | +12.2% | +50.6% | |
 | D2 non-finite/boolean regex | ACCEPTED ac721da | +33.8% | +24.6% | |
 | D3 forAny numbers | ACCEPTED e7a0ffc | +12.8% | +11.4% | |
+| D4 forMap loop (inline) | rejected | +6.2% | +24.0% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -24,6 +25,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D1 underscores regex | ACCEPTED 724967d | +12.2% | +50.6% | |
 | D2 non-finite/boolean regex | ACCEPTED ac721da | +33.8% | +24.6% | |
 | D3 forAny numbers | ACCEPTED e7a0ffc | +12.8% | +11.4% | |
+| D4 forMap loop (inline) | rejected | +6.2% | +24.0% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -78,3 +80,14 @@ B/op: geo -52%.
 Native: score +11.37%; any: TC57 -1.1% (overlap), core -0.2%, dc +0.1%, geo +84.2% faster; struct geo +4.9%.
 B/op: geo -53%.
 Tests: pass.
+
+## D4 — forMap as one loop into a builder — REJECTED (patch: rejected/D4.patch)
+Hypothesis: `forMap` builds a `Seq`, two tuple sequences and a `Seq[Either]` per mapping.
+Change: a `while` loop over `mappings.iterator` into `Map.newBuilder`, stopping at the first `Left`, written
+inside the partial function.
+JVM (5 rounds):    score +6.22%; any: TC57 +15.0% (overlap), core +10.9%, dc +17.5% faster, geo +0.4%; struct:
+dc **-4.3% B slower** (3 rounds: -3.6%), geo -0.2%. B/op -17% to -55%.
+Native (5 rounds): score +24.00%; any: TC57 +32.2%, core +56.3%, dc +58.6% faster; struct dc +11.3% (overlap).
+B/op -16% to -50%.
+Tests: pass (with `CollectionDecoderAgreementSuite`, which also passes on the old code).
+Notes: rejected on the JVM struct dc limit only. The gain is large, so retried in another form (D5).
