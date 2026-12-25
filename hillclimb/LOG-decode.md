@@ -12,6 +12,7 @@
 | D7 forMap loop, after D6 | rejected | +9.0% | +23.3% | |
 | D8 sequence loop | rejected | +1.5% | +2.0% | |
 | D9 cached forAny | ACCEPTED 17ec3c5 | +2.1% | +2.1% | |
+| D10 tags by identity | ACCEPTED 7d48662 | +10.6% | +8.6% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -38,6 +39,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D7 forMap loop, after D6 | rejected | +9.0% | +23.3% | |
 | D8 sequence loop | rejected | +1.5% | +2.0% | |
 | D9 cached forAny | ACCEPTED 17ec3c5 | +2.1% | +2.1% | |
+| D10 tags by identity | ACCEPTED 7d48662 | +10.6% | +8.6% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -173,4 +175,14 @@ Hypothesis: `implicitly[YamlDecoder[Map[Any, Any]]]` builds new decoders per col
 Change: `forAny` returns a lazily built instance holding its `Map` and `Seq` decoders. Signature unchanged.
 JVM:    score +2.11%; any: TC57 +6.5% (overlap), core +6.1% faster, others within 0.6%. B/op 0% to -9%.
 Native: score +2.11%; any: dc +4.5%, geo +6.5% faster, core -2.0% (overlap); struct within +3.8%. B/op 0% to -3%.
+Tests: pass.
+
+## D10 — core tags compared by identity first — ACCEPTED 7d48662
+Hypothesis: `String.equals` is 17% of JVM `any docker-compose`: unequal core tags share an 18-character prefix.
+Change: `forAny` matches str/map/seq tags by `eq` first; `isNullTag` helper in the built-in decoders. A tag
+that is equal but another instance still goes through `equals`.
+JVM:    score +10.59%; any: TC57 +10.6%, core +15.6%, dc +20.8% faster, geo +1.3%; struct: dc +6.6%, geo +9.7%
+faster. B/op -6% to +0.9%.
+Native: score +8.56%; any: TC57 +7.3%, core +16.3%, dc +19.6%, geo +4.1% faster; struct: dc +7.3% faster, geo
+-1.8% (overlap). B/op unchanged.
 Tests: pass.
