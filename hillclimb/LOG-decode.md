@@ -16,6 +16,7 @@
 | D11 forMap loop, after D10 | ACCEPTED e6cf9e4 | +14.9% | +30.9% | |
 | D12 sequence loop, after D11 | ACCEPTED d6c9429 | +1.7% | +3.0% | |
 | checkpoint 2 | | | | +148.5% / +230.1% |
+| D13 cached scalar decoders | ACCEPTED 6fc3a62 | +0.6% | +0.7% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -46,6 +47,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D11 forMap loop, after D10 | ACCEPTED e6cf9e4 | +14.9% | +30.9% | |
 | D12 sequence loop, after D11 | ACCEPTED d6c9429 | +1.7% | +3.0% | |
 | checkpoint 2 | | | | +148.5% / +230.1% |
+| D13 cached scalar decoders | ACCEPTED 6fc3a62 | +0.6% | +0.7% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -234,3 +236,13 @@ Against START, 2 rounds: **decode score JVM +148.45%, Native +230.14%**.
 Guards: `fromStringToStruct` JVM dc +11.3%, geo +72.0%; Native dc +16.8%, geo +233%. Parse-only guards run
 from -2.5% (Native CorpusBench events core) to +5.1%; no parsing code differs from START, and no guard class is
 more than 2% slower as a whole.
+
+## D13 — built-in scalar decoders built once — ACCEPTED 6fc3a62 (on allocation)
+Hypothesis: every summon of `forDouble` etc. builds a decoder and a `ClassTag` (`ClassTag$.apply` 3.8% of JVM struct geo).
+Change: each `def forX` returns a private lazy val. Signatures unchanged.
+JVM (5 rounds):    score +0.62%; all overlap (-0.8% to +2.2%); B/op struct geo -6.3%, any TC57 -4.4%, core -3.9%.
+Native (5 rounds): score +0.66%; struct geo +11.1% faster, others overlap (TC57 -3.7%, core -1.6%); B/op struct
+geo -4.9%, struct dc -1.4%.
+Tests: pass.
+Notes: below +1% score, so accepted as an allocation win (-3% or more, throughput neutral). The first 3-round
+run had Native core -4.9% "B slower" with identical B/op.
