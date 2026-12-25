@@ -15,6 +15,7 @@
 | D10 tags by identity | ACCEPTED 7d48662 | +10.6% | +8.6% | |
 | D11 forMap loop, after D10 | ACCEPTED e6cf9e4 | +14.9% | +30.9% | |
 | D12 sequence loop, after D11 | ACCEPTED d6c9429 | +1.7% | +3.0% | |
+| checkpoint 2 | | | | +148.5% / +230.1% |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -44,6 +45,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D10 tags by identity | ACCEPTED 7d48662 | +10.6% | +8.6% | |
 | D11 forMap loop, after D10 | ACCEPTED e6cf9e4 | +14.9% | +30.9% | |
 | D12 sequence loop, after D11 | ACCEPTED d6c9429 | +1.7% | +3.0% | |
+| checkpoint 2 | | | | +148.5% / +230.1% |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -215,3 +217,20 @@ Tests: pass.
 Notes: the first 3-round run had JVM any dc -1.9% "B slower"; on the one re-measure it is -2.0% "overlap", which
 passes. It also lost on D8, so a small JVM cost on short lists is possible. Behaviour: as D11, nodes after a
 failing one are no longer passed to the element decoder.
+
+## Checkpoint 2 (after D9, D10, D11, D12)
+`coreJS/test`, `integration/test`: pass. Perf gate: PASS.
+Against START, 2 rounds: **decode score JVM +148.45%, Native +230.14%**.
+
+| Benchmark | JVM | JVM B/op | Native | Native B/op |
+|---|---|---|---|---|
+| any cgmes-core | +69.6% | -67% | +160.7% | -64% |
+| any TC57CIM | +85.5% | -67% | +68.9% | -62% |
+| any docker-compose | +80.2% | -70% | +201.6% | -70% |
+| any geo | +395% | -86% | +705% | -94% |
+| struct docker-compose | +46.6% | -31% | +76.2% | -42% |
+| struct geo | +472% | -88% | +588% | -93% |
+
+Guards: `fromStringToStruct` JVM dc +11.3%, geo +72.0%; Native dc +16.8%, geo +233%. Parse-only guards run
+from -2.5% (Native CorpusBench events core) to +5.1%; no parsing code differs from START, and no guard class is
+more than 2% slower as a whole.
