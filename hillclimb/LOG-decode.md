@@ -8,6 +8,7 @@
 | D4 forMap loop (inline) | rejected | +6.2% | +24.0% | |
 | D5 forMap loop (method) | rejected | +6.6% | +21.4% | |
 | D6 no PartialFunction per call | ACCEPTED 36311d1 | +11.1% | +4.0% | |
+| checkpoint 1 | | | | +86.5% / +123.1% |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -30,6 +31,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D4 forMap loop (inline) | rejected | +6.2% | +24.0% | |
 | D5 forMap loop (method) | rejected | +6.6% | +21.4% | |
 | D6 no PartialFunction per call | ACCEPTED 36311d1 | +11.1% | +4.0% | |
+| checkpoint 1 | | | | +86.5% / +123.1% |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -115,3 +117,23 @@ geo +25.0% faster. B/op -14% to +1.2% (any dc: forks of one side alone take 3805
 Native: score +4.00%; any: TC57 +7.2%, core +4.7%, dc +4.5% faster, geo +0.0%; struct: dc +2.4% (overlap),
 geo +5.5% faster. B/op -4% to -10%.
 Tests: pass.
+
+## Checkpoint 1 (after D1, D2, D3, D6)
+`coreJS/test`, `integration/test`: pass. `perf/gate.sh --profile gate`: PASS.
+Against START, 2 rounds: **decode score JVM +86.51%, Native +123.07%**.
+
+| Benchmark | JVM | JVM B/op | Native | Native B/op |
+|---|---|---|---|---|
+| any cgmes-core | +14.3% | -13% | +19.7% | -17% |
+| any TC57CIM | +16.7% | -16% | +17.9% | -18% |
+| any docker-compose | +6.7% | -3% | +32.6% | -23% |
+| any geo | +371% | -85% | +594% | -92% |
+| struct docker-compose | +27.1% | -14% | +37.0% | -24% |
+| struct geo | +394% | -86% | +593% | -91% |
+
+Guards: `ParsingBench.fromStringToStruct` JVM dc +8.1%, geo +65.7%; Native dc +8.1%, geo +217%.
+Parse-only guards (CorpusBench, ComposeBench, ParsingBench events/node) range from -3.6% (JVM ParsingBench
+events geo) to +6.6%. The ones beyond -2% (JVM ParsingBench events geo -3.6%, CorpusBench events TC57 -2.2%,
+core -2.1%, node TC57 -2.1%; Native CorpusBench events dynamics -3.1%) run no changed code: only
+`YamlDecoder.scala` differs from START. Signs disagree across platforms, and one-round A/A runs moved up to
+6% on these. Treated as noise.
