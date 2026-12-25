@@ -425,24 +425,22 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
       keyDecoder: YamlDecoder[K],
       valueDecoder: YamlDecoder[V]
   ): YamlDecoder[Map[K, V]] = forMappingNode { (node, settings) =>
-    val mappings = node.mappings
-    val decoded: Seq[
-      Either[ConstructError, (K, V)]
-    ] = mappings.toSeq
-      .map { case (key, value) =>
-        (keyDecoder.construct(key)(settings) -> valueDecoder.construct(value)(settings))
+    // entries are decoded in order, up to the first failure
+    val entries                 = node.mappings.iterator
+    val decoded                 = Map.newBuilder[K, V]
+    var failure: ConstructError = null
+    while ((failure eq null) && entries.hasNext) {
+      val (key, value) = entries.next()
+      keyDecoder.construct(key)(settings) match {
+        case Right(k) =>
+          valueDecoder.construct(value)(settings) match {
+            case Right(v)    => decoded += (k -> v)
+            case Left(error) => failure = error
+          }
+        case Left(error) => failure = error
       }
-      .map { case (key, value) =>
-        for {
-          k <- key
-          v <- value
-        } yield (k -> v)
-      }
-
-    decoded.partitionMap(identity) match {
-      case (lefts, _) if lefts.nonEmpty => Left(lefts.head)
-      case (_, rights)                  => Right(rights.toMap)
     }
+    if (failure eq null) Right(decoded.result()) else Left(failure)
   }
 
   implicit def forString: YamlDecoder[String] = forScalarNode(scalar => Right(scalar.value))
