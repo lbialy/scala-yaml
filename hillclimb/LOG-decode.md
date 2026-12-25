@@ -3,6 +3,7 @@
 | Experiment | Verdict | JVM score | Native score | Against START (JVM / Native) |
 |---|---|---|---|---|
 | D1 underscores regex | ACCEPTED 724967d | +12.2% | +50.6% | |
+| D2 non-finite/boolean regex | ACCEPTED ac721da | +33.8% | +24.6% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -20,6 +21,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | Benchmark | JVM ops/s | JVM A/A | Native ops/s | Native A/A |
 |---|---|---|---|---|
 | D1 underscores regex | ACCEPTED 724967d | +12.2% | +50.6% | |
+| D2 non-finite/boolean regex | ACCEPTED ac721da | +33.8% | +24.6% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -55,3 +57,12 @@ Tests: pass.
 Notes: the first 3-round run read Native TC57 -2.7% "B slower", so I used the one 5-round re-measure.
 The JVM B/op rise on cgmes-core is not real: B/op is bimodal per fork (1616618 or 1703818) on both sides
 and in the A/A run; TC57 varies 29.0-30.9M the same way. **Judge JVM B/op on those two against Native's.**
+
+## D2 — no regex for non-finite floats and booleans — ACCEPTED ac721da
+Hypothesis: `Tag.nan`/`plusInfinity`/`minusInfinity`/`truePattern`/`falsePattern` matches are ~20% of geo.
+Change: string comparisons in `YamlDecoder.scala`; the patterns in `Tag` stay for the resolver.
+JVM:    score +33.80%; any: TC57 +14.1%, core +12.1% faster, dc +2.0% (overlap), geo +67.8% faster; struct: dc
++0.7% (overlap), geo +160.4% faster. B/op 0% to -71%.
+Native: score +24.57%; any: TC57 +10.4%, core +13.4%, dc +0.3% (overlap), geo +57.8%; struct: dc +1.7%,
+geo +85.5%. B/op -1% to -57%.
+Tests: pass.
