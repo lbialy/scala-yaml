@@ -111,6 +111,25 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
   private def removeUnderscores(string: String): String =
     if (string.indexOf('_') < 0) string else string.replace("_", "")
 
+  // `Tag.nan`, `Tag.plusInfinity`, `Tag.minusInfinity`, `Tag.truePattern` and `Tag.falsePattern`
+  // without the regex engine; those patterns stay the definition
+
+  // every non-finite float is `.xyz` after an optional sign; this rules out most numbers at once
+  private def mayBeNonFinite(value: String): Boolean = {
+    val n = value.length
+    (n == 4 || n == 5) && value.charAt(n - 4) == '.'
+  }
+
+  private def isNaN(value: String): Boolean =
+    mayBeNonFinite(value) && (value == ".nan" || value == ".NaN" || value == ".NAN")
+
+  private def isPlusInfinity(value: String): Boolean =
+    mayBeNonFinite(value) && (value == ".inf" || value == ".Inf" || value == ".INF" ||
+      value == "+.inf" || value == "+.Inf" || value == "+.INF")
+
+  private def isMinusInfinity(value: String): Boolean =
+    mayBeNonFinite(value) && (value == "-.inf" || value == "-.Inf" || value == "-.INF")
+
   private def normalizeInt(string: String): String = {
     val octal = if (string.startsWith("0o")) string.stripPrefix("0o").prepended('0') else string
     removeUnderscores(octal)
@@ -127,11 +146,11 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
   }
 
   implicit def forDouble: YamlDecoder[Double] = YamlDecoder { case s @ ScalarNode(value, _) =>
-    if (Tag.nan.matches(value)) {
+    if (isNaN(value)) {
       Right(Double.NaN)
-    } else if (Tag.plusInfinity.matches(value)) {
+    } else if (isPlusInfinity(value)) {
       Right(Double.PositiveInfinity)
-    } else if (Tag.minusInfinity.matches(value)) {
+    } else if (isMinusInfinity(value)) {
       Right(Double.NegativeInfinity)
     } else {
       Try(java.lang.Double.parseDouble(removeUnderscores(value))).toEither.left
@@ -140,7 +159,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
   }
 
   private def isNonFiniteFloat(value: String): Boolean =
-    Tag.nan.matches(value) || Tag.plusInfinity.matches(value) || Tag.minusInfinity.matches(value)
+    isNaN(value) || isPlusInfinity(value) || isMinusInfinity(value)
 
   def forDoublePrecise: YamlDecoder[Double] = YamlDecoder { case s @ ScalarNode(value, _) =>
     forDouble.construct(s).flatMap { n =>
@@ -151,11 +170,11 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
   }
 
   implicit def forFloat: YamlDecoder[Float] = YamlDecoder { case s @ ScalarNode(value, _) =>
-    if (Tag.nan.matches(value)) {
+    if (isNaN(value)) {
       Right(Float.NaN)
-    } else if (Tag.plusInfinity.matches(value)) {
+    } else if (isPlusInfinity(value)) {
       Right(Float.PositiveInfinity)
-    } else if (Tag.minusInfinity.matches(value)) {
+    } else if (isMinusInfinity(value)) {
       Right(Float.NegativeInfinity)
     } else {
       Try(java.lang.Float.parseFloat(removeUnderscores(value))).toEither.left
@@ -182,9 +201,9 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
   }
 
   implicit def forBoolean: YamlDecoder[Boolean] = YamlDecoder { case s @ ScalarNode(value, _) =>
-    if (Tag.falsePattern.matches(value)) {
+    if (value == "false" || value == "False" || value == "FALSE") {
       Right(false)
-    } else if (Tag.truePattern.matches(value)) {
+    } else if (value == "true" || value == "True" || value == "TRUE") {
       Right(true)
     } else {
       Left(cannotParse(value, "Boolean", s))
