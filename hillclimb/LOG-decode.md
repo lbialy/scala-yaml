@@ -14,6 +14,7 @@
 | D9 cached forAny | ACCEPTED 17ec3c5 | +2.1% | +2.1% | |
 | D10 tags by identity | ACCEPTED 7d48662 | +10.6% | +8.6% | |
 | D11 forMap loop, after D10 | ACCEPTED e6cf9e4 | +14.9% | +30.9% | |
+| D12 sequence loop, after D11 | ACCEPTED d6c9429 | +1.7% | +3.0% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -42,6 +43,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D9 cached forAny | ACCEPTED 17ec3c5 | +2.1% | +2.1% | |
 | D10 tags by identity | ACCEPTED 7d48662 | +10.6% | +8.6% | |
 | D11 forMap loop, after D10 | ACCEPTED e6cf9e4 | +14.9% | +30.9% | |
+| D12 sequence loop, after D11 | ACCEPTED d6c9429 | +1.7% | +3.0% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -202,3 +204,14 @@ D7 -3.4%) with identical B/op. `perf stat` on the two binaries shows the same in
 2% lower IPC, so code layout is the likely cause.
 Behaviour: after a failing entry, later entries are no longer passed to the key and value decoders (visible
 only to a user decoder with side effects or one that throws).
+
+## D12 — the sequence loop, after D11 — ACCEPTED d6c9429
+Hypothesis: D8 again on a changed base (the diff of rejected/D8.patch).
+JVM (5 rounds):    score +1.66%; any: TC57 -2.7%, core +0.3%, dc -2.0% (all overlap), geo +2.7%; struct: dc +2.1%,
+geo +10.1% faster. B/op -16% to 0%.
+Native (5 rounds): score +2.96%; any: TC57 +0.9%, core +0.7%, dc +5.2% faster, geo +5.3%; struct: dc +6.2% faster,
+geo -0.3%. B/op -23% to 0%.
+Tests: pass.
+Notes: the first 3-round run had JVM any dc -1.9% "B slower"; on the one re-measure it is -2.0% "overlap", which
+passes. It also lost on D8, so a small JVM cost on short lists is possible. Behaviour: as D11, nodes after a
+failing one are no longer passed to the element decoder.
