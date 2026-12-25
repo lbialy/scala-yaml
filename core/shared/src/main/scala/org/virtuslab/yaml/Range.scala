@@ -50,8 +50,12 @@ final class Range private[yaml] (
   def errorMsg: String = {
     val msg    = input(startLine)
     val spaces = startColumn
-    s"""|$msg
-        |${" " * spaces}^""".stripMargin
+    // the same text as the template, which `stripMargin` has to scan line by line; only a line with a
+    // margin character of its own needs it
+    if (msg.indexOf('|') < 0) msg + "\n" + " " * spaces + "^"
+    else
+      s"""|$msg
+          |${" " * spaces}^""".stripMargin
   }
 
   def copy(

@@ -134,13 +134,20 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
   )(implicit classTag: ClassTag[T]): Left[ConstructError, T] = {
     val from =
       if (node.tag == Tag.nullTag) s"null (${node.tag.value})" else node.tag.value
-    Left(
-      ConstructError.from(
-        s"""|Could't construct ${classTag.runtimeClass.getName} from $from
-            |${node.pos.map(_.errorMsg).getOrElse("")}
+    val name = classTag.runtimeClass.getName
+    val position = node.pos match {
+      case Some(range) => range.errorMsg
+      case None        => ""
+    }
+    // as in `Range.errorMsg`: `stripMargin` only matters when the text has a margin character
+    val message =
+      if (from.indexOf('|') < 0 && position.indexOf('|') < 0)
+        "Could't construct " + name + " from " + from + "\n" + position + "\n"
+      else
+        s"""|Could't construct $name from $from
+            |$position
             |""".stripMargin
-      )
-    )
+    Left(ConstructError.from(message))
   }
 
   private def cannotParse(value: Any, tpe: String, node: Node) = ConstructError.from(
