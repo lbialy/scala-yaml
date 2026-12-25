@@ -1,0 +1,56 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+index 96b8508..fe5ae30 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+@@ -129,6 +129,12 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+     ) false
+     else tag == Tag.nullTag
+ 
++  // only for the class name in an error message, but materialising one on every summon is a lookup
++  private lazy val listTag = implicitly[ClassTag[List[Any]]]
++  private lazy val seqTag  = implicitly[ClassTag[Seq[Any]]]
++  private lazy val setTag  = implicitly[ClassTag[Set[Any]]]
++  private lazy val mapTag  = implicitly[ClassTag[Map[Any, Any]]]
++
+   private def cannotConstruct[T](
+       node: Node
+   )(implicit classTag: ClassTag[T]): Left[ConstructError, T] = {
+@@ -440,17 +446,20 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+     if (failure eq null) Right(decoded.result()) else Left(failure)
+   }
+ 
+-  implicit def forList[T](implicit c: YamlDecoder[T]): YamlDecoder[List[T]] = forSequenceNode {
+-    (node, settings) => constructFromNodes[T](node.nodes, settings).map(_.toList)
+-  }
++  implicit def forList[T](implicit c: YamlDecoder[T]): YamlDecoder[List[T]] =
++    forSequenceNode { (node, settings) =>
++      constructFromNodes[T](node.nodes, settings).map(_.toList)
++    }(listTag.asInstanceOf[ClassTag[List[T]]])
+ 
+-  implicit def forSeq[T](implicit c: YamlDecoder[T]): YamlDecoder[Seq[T]] = forSequenceNode {
+-    (node, settings) => constructFromNodes[T](node.nodes, settings)
+-  }
++  implicit def forSeq[T](implicit c: YamlDecoder[T]): YamlDecoder[Seq[T]] =
++    forSequenceNode { (node, settings) =>
++      constructFromNodes[T](node.nodes, settings)
++    }(seqTag.asInstanceOf[ClassTag[Seq[T]]])
+ 
+-  implicit def forSet[T](implicit c: YamlDecoder[T]): YamlDecoder[Set[T]] = forSequenceNode {
+-    (node, settings) => constructFromNodes[T](node.nodes, settings).map(_.toSet)
+-  }
++  implicit def forSet[T](implicit c: YamlDecoder[T]): YamlDecoder[Set[T]] =
++    forSequenceNode { (node, settings) =>
++      constructFromNodes[T](node.nodes, settings).map(_.toSet)
++    }(setTag.asInstanceOf[ClassTag[Set[T]]])
+ 
+   implicit def forMap[K, V](implicit
+       keyDecoder: YamlDecoder[K],
+@@ -472,7 +481,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+       }
+     }
+     if (failure eq null) Right(decoded.result()) else Left(failure)
+-  }
++  }(mapTag.asInstanceOf[ClassTag[Map[K, V]]])
+ 
+   implicit def forString: YamlDecoder[String] = stringDecoder
+ 

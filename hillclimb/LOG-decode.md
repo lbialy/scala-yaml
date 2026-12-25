@@ -22,6 +22,7 @@
 | D16 no Try in number decoders | ACCEPTED e673582 | -0.2% | +1.0% | |
 | D17 tag identity in derivation | rejected | -0.8% | -1.8% | |
 | D18 index loop in fieldNodes | rejected | -1.3% | +1.3% | |
+| D19 cached ClassTags | open (STOP) | +0.3% | not measured | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -58,6 +59,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D16 no Try in number decoders | ACCEPTED e673582 | -0.2% | +1.0% | |
 | D17 tag identity in derivation | rejected | -0.8% | -1.8% | |
 | D18 index loop in fieldNodes | rejected | -1.3% | +1.3% | |
+| D19 cached ClassTags | open (STOP) | +0.3% | not measured | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -302,3 +304,8 @@ JVM:    score -1.30%; any TC57 -5.1% and struct dc -2.8% "B slower", others over
 Native: score +1.26%; struct dc +9.3% faster (B/op -12%), struct geo -1.6% "B slower", others overlap.
 Tests: pass.
 Notes: like D15, a real Native gain that the JVM does not share: HotSpot already removes the tuple there.
+
+## D19 — cached ClassTags for the collection decoders — OPEN (patch: open/D19.patch)
+Hypothesis: `forList` etc. materialise a `ClassTag` on every summon (`ClassTag$.apply` ~4% of JVM struct geo).
+STOP arrived while it was being measured. JVM (3 rounds): score +0.29%, all overlap, B/op unchanged. Native: not
+measured. Nothing so far suggests it is worth finishing.
