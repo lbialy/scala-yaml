@@ -13,6 +13,7 @@
 | D8 sequence loop | rejected | +1.5% | +2.0% | |
 | D9 cached forAny | ACCEPTED 17ec3c5 | +2.1% | +2.1% | |
 | D10 tags by identity | ACCEPTED 7d48662 | +10.6% | +8.6% | |
+| D11 forMap loop, after D10 | ACCEPTED e6cf9e4 | +14.9% | +30.9% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -40,6 +41,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D8 sequence loop | rejected | +1.5% | +2.0% | |
 | D9 cached forAny | ACCEPTED 17ec3c5 | +2.1% | +2.1% | |
 | D10 tags by identity | ACCEPTED 7d48662 | +10.6% | +8.6% | |
+| D11 forMap loop, after D10 | ACCEPTED e6cf9e4 | +14.9% | +30.9% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -186,3 +188,17 @@ faster. B/op -6% to +0.9%.
 Native: score +8.56%; any: TC57 +7.3%, core +16.3%, dc +19.6%, geo +4.1% faster; struct: dc +7.3% faster, geo
 -1.8% (overlap). B/op unchanged.
 Tests: pass.
+
+## D11 — the forMap loop, after D10 — ACCEPTED e6cf9e4
+Hypothesis: D7 again on a changed base (it is the diff of rejected/D7.patch).
+JVM (5 rounds):    score +14.86%; any: TC57 +30.7%, core +23.5%, dc +32.0% faster, geo +1.0%; struct: dc +7.4%
+faster, geo -0.7%. B/op -16% to -62%.
+Native (5 rounds): score +30.92%; any: TC57 +31.9%, core +80.5%, dc +87.3% faster, geo -1.1%; struct: dc +17.1%
+faster, geo -2.4% (overlap). B/op -17% to -56%.
+Tests: pass.
+Notes: **please weigh this one.** The first 3-round run read Native struct geo -5.7% "B slower"; the one 5-round
+re-measure reads -2.4% "overlap", which passes. That benchmark has read lower in most forMap-loop runs (D5 -4.6%,
+D7 -3.4%) with identical B/op. `perf stat` on the two binaries shows the same instructions per operation and
+2% lower IPC, so code layout is the likely cause.
+Behaviour: after a failing entry, later entries are no longer passed to the key and value decoders (visible
+only to a user decoder with side effects or one that throws).
