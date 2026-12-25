@@ -17,6 +17,7 @@
 | D12 sequence loop, after D11 | ACCEPTED d6c9429 | +1.7% | +3.0% | |
 | checkpoint 2 | | | | +148.5% / +230.1% |
 | D13 cached scalar decoders | ACCEPTED 6fc3a62 | +0.6% | +0.7% | |
+| D14 error messages | ACCEPTED a7e28dc | +3.3% | +1.4% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -48,6 +49,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D12 sequence loop, after D11 | ACCEPTED d6c9429 | +1.7% | +3.0% | |
 | checkpoint 2 | | | | +148.5% / +230.1% |
 | D13 cached scalar decoders | ACCEPTED 6fc3a62 | +0.6% | +0.7% | |
+| D14 error messages | ACCEPTED a7e28dc | +3.3% | +1.4% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -246,3 +248,17 @@ geo -4.9%, struct dc -1.4%.
 Tests: pass.
 Notes: below +1% score, so accepted as an allocation win (-3% or more, throughput neutral). The first 3-round
 run had Native core -4.9% "B slower" with identical B/op.
+
+## D14 — error messages without stripMargin — ACCEPTED a7e28dc
+Hypothesis: struct dc's user decoders try one shape and then another; each miss formats a discarded error
+(`StringOps` line iteration 4% on Native).
+Change: `Range.errorMsg` and `cannotConstruct` concatenate, with the old template for text containing '|'.
+`ErrorMessageAgreementSuite` added (passes on old code).
+JVM (5 rounds):    score +3.26%; struct dc +25.1% faster, B/op -29%; others overlap (-1.7% to +1.0%), CorpusBench
+-1.7% to +1.2%.
+Native (5 rounds): score +1.39%; struct dc +11.4% faster, B/op -8.6%; struct geo -2.7% (overlap), others within
+0.5%; CorpusBench -0.6% to -2.2% (all overlap).
+Tests: pass.
+Notes: the first 3-round run had Native struct geo -3.6% and CorpusBench node cgmes-core -2.3% "B slower",
+both with identical B/op; neither is slower by that rule on the 5-round run. Native parse benchmarks all read
+slightly low: to be watched at the next checkpoint.
