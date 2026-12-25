@@ -23,6 +23,7 @@
 | D17 tag identity in derivation | rejected | -0.8% | -1.8% | |
 | D18 index loop in fieldNodes | rejected | -1.3% | +1.3% | |
 | D19 cached ClassTags | open (STOP) | +0.3% | not measured | |
+| final (3 rounds) | | | | +161.4% / +239.8% |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -60,6 +61,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D17 tag identity in derivation | rejected | -0.8% | -1.8% | |
 | D18 index loop in fieldNodes | rejected | -1.3% | +1.3% | |
 | D19 cached ClassTags | open (STOP) | +0.3% | not measured | |
+| final (3 rounds) | | | | +161.4% / +239.8% |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -309,3 +311,8 @@ Notes: like D15, a real Native gain that the JVM does not share: HotSpot already
 Hypothesis: `forList` etc. materialise a `ClassTag` on every summon (`ClassTag$.apply` ~4% of JVM struct geo).
 STOP arrived while it was being measured. JVM (3 rounds): score +0.29%, all overlap, B/op unchanged. Native: not
 measured. Nothing so far suggests it is worth finishing.
+
+## Final checkpoint (STOP)
+All test suites, `coreJS/test`, `integration/test`: pass. Perf gate: PASS.
+Against START, 3 rounds: **decode score JVM +161.35%, Native +239.80%**. Per benchmark and guards:
+`REPORT-decode.md`.
