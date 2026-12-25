@@ -1,7 +1,7 @@
 package org.virtuslab.yaml
 
 import scala.reflect.ClassTag
-import scala.util.Try
+import scala.util.control.NonFatal
 
 import org.virtuslab.yaml.Node
 import org.virtuslab.yaml.Node._
@@ -150,6 +150,11 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     Left(ConstructError.from(message))
   }
 
+  // `Try(parse).toEither` with the error of `tpe`, without the two wrappers when the value parses
+  private def parsing[T](node: Node, tpe: String)(parse: => T): Either[ConstructError, T] =
+    try Right(parse)
+    catch { case NonFatal(e) => Left(ConstructError.from(e, tpe, node)) }
+
   private def cannotParse(value: Any, tpe: String, node: Node) = ConstructError.from(
     s"Cannot parse $value as $tpe",
     node,
@@ -215,16 +220,14 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
   // the built-in scalar decoders are built once, not on every summon
   private lazy val intDecoder: YamlDecoder[Int] = forScalarNode { s =>
     val value = s.value
-    Try(java.lang.Integer.decode(normalizeInt(value)).toInt).toEither.left
-      .map(ConstructError.from(_, "Int", s))
+    parsing(s, "Int")(java.lang.Integer.decode(normalizeInt(value)).toInt)
   }
 
   implicit def forLong: YamlDecoder[Long] = longDecoder
 
   private lazy val longDecoder: YamlDecoder[Long] = forScalarNode { s =>
     val value = s.value
-    Try(java.lang.Long.decode(normalizeInt(value)).toLong).toEither.left
-      .map(ConstructError.from(_, "Long", s))
+    parsing(s, "Long")(java.lang.Long.decode(normalizeInt(value)).toLong)
   }
 
   implicit def forDouble: YamlDecoder[Double] = doubleDecoder
@@ -238,8 +241,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     } else if (isMinusInfinity(value)) {
       Right(Double.NegativeInfinity)
     } else {
-      Try(java.lang.Double.parseDouble(removeUnderscores(value))).toEither.left
-        .map(ConstructError.from(_, "Double", s))
+      parsing(s, "Double")(java.lang.Double.parseDouble(removeUnderscores(value)))
     }
   }
 
@@ -268,8 +270,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
     } else if (isMinusInfinity(value)) {
       Right(Float.NegativeInfinity)
     } else {
-      Try(java.lang.Float.parseFloat(removeUnderscores(value))).toEither.left
-        .map(ConstructError.from(_, "Float", s))
+      parsing(s, "Float")(java.lang.Float.parseFloat(removeUnderscores(value)))
     }
   }
 
@@ -288,16 +289,14 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
 
   private lazy val shortDecoder: YamlDecoder[Short] = forScalarNode { s =>
     val value = s.value
-    Try(java.lang.Short.decode(normalizeInt(value)).toShort).toEither.left
-      .map(ConstructError.from(_, "Short", s))
+    parsing(s, "Short")(java.lang.Short.decode(normalizeInt(value)).toShort)
   }
 
   implicit def forByte: YamlDecoder[Byte] = byteDecoder
 
   private lazy val byteDecoder: YamlDecoder[Byte] = forScalarNode { s =>
     val value = s.value
-    Try(java.lang.Byte.decode(normalizeInt(value)).toByte).toEither.left
-      .map(ConstructError.from(_, "Byte", s))
+    parsing(s, "Byte")(java.lang.Byte.decode(normalizeInt(value)).toByte)
   }
 
   implicit def forBoolean: YamlDecoder[Boolean] = booleanDecoder
@@ -317,8 +316,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
 
   private lazy val bigIntDecoder: YamlDecoder[BigInt] = forScalarNode { s =>
     val value = s.value
-    Try(BigInt(normalizeInt(value))).toEither.left
-      .map(ConstructError.from(_, "BigInt", s))
+    parsing(s, "BigInt")(BigInt(normalizeInt(value)))
   }
 
   implicit def forBigDecimal: YamlDecoder[BigDecimal] = bigDecimalDecoder
@@ -326,8 +324,7 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
   private lazy val bigDecimalDecoder: YamlDecoder[BigDecimal] = forScalarNode { s =>
     val value = s.value
 
-    Try(BigDecimal(removeUnderscores(value))).toEither.left
-      .map(ConstructError.from(_, "BigDecimal", s))
+    parsing(s, "BigDecimal")(BigDecimal(removeUnderscores(value)))
   }
 
   /**
