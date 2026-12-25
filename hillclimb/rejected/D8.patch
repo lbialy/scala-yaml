@@ -1,0 +1,30 @@
+diff --git a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+index 4270e31..f4a0d35 100644
+--- a/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
++++ b/core/shared/src/main/scala/org/virtuslab/yaml/YamlDecoder.scala
+@@ -379,15 +379,19 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
+         else c.construct(node).map(Option(_))
+     }
+ 
++  // the nodes are decoded in order, up to the first failure, into a collection of their own kind
+   private def constructFromNodes[T](nodes: Seq[Node], settings: LoadSettings)(implicit
+       c: YamlDecoder[T]
+   ): Either[ConstructError, Seq[T]] = {
+-    val constructed = nodes.map(c.construct(_)(settings))
+-
+-    constructed.partitionMap(identity) match {
+-      case (Nil, rights) => Right(rights)
+-      case (lefts, _)    => Left(lefts.head)
+-    }
++    val remaining               = nodes.iterator
++    val decoded                 = nodes.iterableFactory.newBuilder[T]
++    var failure: ConstructError = null
++    while ((failure eq null) && remaining.hasNext)
++      c.construct(remaining.next())(settings) match {
++        case Right(value) => decoded += value
++        case Left(error)  => failure = error
++      }
++    if (failure eq null) Right(decoded.result()) else Left(failure)
+   }
+ 
+   implicit def forList[T](implicit c: YamlDecoder[T]): YamlDecoder[List[T]] = forSequenceNode {

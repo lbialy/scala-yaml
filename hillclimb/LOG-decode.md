@@ -10,6 +10,7 @@
 | D6 no PartialFunction per call | ACCEPTED 36311d1 | +11.1% | +4.0% | |
 | checkpoint 1 | | | | +86.5% / +123.1% |
 | D7 forMap loop, after D6 | rejected | +9.0% | +23.3% | |
+| D8 sequence loop | rejected | +1.5% | +2.0% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -34,6 +35,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 | D6 no PartialFunction per call | ACCEPTED 36311d1 | +11.1% | +4.0% | |
 | checkpoint 1 | | | | +86.5% / +123.1% |
 | D7 forMap loop, after D6 | rejected | +9.0% | +23.3% | |
+| D8 sequence loop | rejected | +1.5% | +2.0% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -152,3 +154,14 @@ does not seem to run the changed loop and binary layout is the likely cause, but
 exception. **Worth a maintainer look: +23% Native and +9% JVM are being held back by it.**
 An aborted first attempt (an edit script that changed nothing) gave an accidental A/A on the tip after D6:
 JVM +0.10%, Native -0.31%, single benchmarks within 2.5%.
+
+## D8 — sequences decoded in one loop into a builder — REJECTED (patch: rejected/D8.patch)
+Hypothesis: `constructFromNodes` builds a `Seq[Either]` and `partitionMap`s it.
+Change: a `while` loop into `nodes.iterableFactory.newBuilder`, stopping at the first `Left`.
+JVM (5 rounds):    score +1.46%; any: TC57 +1.7%, core -2.1% (overlap), dc **-5.8% B slower**, geo +5.9%; struct:
+dc +0.6%, geo +9.2% faster. B/op -16% to +2.1%.
+Native (5 rounds): score +1.97%; any: TC57 -0.9%, core -3.6% (overlap), dc -0.6%, geo +7.6% faster; struct: dc
++3.1%, geo +6.7% faster. B/op 0% to -23%.
+Tests: pass.
+Notes: the first 3-round run had cgmes-core B slower on both platforms. Gains on lists are real; the loss on
+`any docker-compose` (short lists) is JVM only. A List-only builder might avoid the factory dispatch.
