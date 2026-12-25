@@ -296,7 +296,9 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
    * constructor that [[LoadSettings]] registers for it. Without one, a collection decodes by its
    * shape (`Map[Any, Any]` or `Seq[Any]`) and a scalar is an error.
    */
-  implicit def forAny: YamlDecoder[Any] = new YamlDecoder[Any] {
+  implicit def forAny: YamlDecoder[Any] = anyDecoder
+
+  private lazy val anyDecoder: YamlDecoder[Any] = new YamlDecoder[Any] {
     // the narrowest of the integer types that reads the value
     private def constructInt(node: Node)(implicit settings: LoadSettings) =
       forByte
@@ -332,10 +334,14 @@ object YamlDecoder extends YamlDecoderCompanionCrossCompat {
       }
     }
 
+    // built once: decoding a collection would otherwise build them for every node
+    private lazy val mapDecoder = forMap[Any, Any](this, this)
+    private lazy val seqDecoder = forSeq[Any](this)
+
     private def constructMap(node: Node)(implicit settings: LoadSettings) =
-      implicitly[YamlDecoder[Map[Any, Any]]].construct(node)
+      mapDecoder.construct(node)
     private def constructSeq(node: Node)(implicit settings: LoadSettings) =
-      implicitly[YamlDecoder[Seq[Any]]].construct(node)
+      seqDecoder.construct(node)
 
     def construct(node: Node)(implicit settings: LoadSettings = LoadSettings.empty) = node match {
       case ScalarNode(_, Tag.nullTag) =>
