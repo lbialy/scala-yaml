@@ -1,0 +1,1 @@
+Round 4 starts now: a performance hill climb on decoding (YamlDecoder and derived decoders). Read ~/CLAUDE.md and ~/docs/BRIEF.md, do the brief's session-start steps, record them in ~/STATUS.md and hillclimb/LOG-decode.md, then start experimenting. Keep going experiment after experiment without waiting for confirmation; stop only as the brief says.
