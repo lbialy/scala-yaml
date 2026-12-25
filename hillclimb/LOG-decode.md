@@ -4,6 +4,7 @@
 |---|---|---|---|---|
 | D1 underscores regex | ACCEPTED 724967d | +12.2% | +50.6% | |
 | D2 non-finite/boolean regex | ACCEPTED ac721da | +33.8% | +24.6% | |
+| D3 forAny numbers | ACCEPTED e7a0ffc | +12.8% | +11.4% | |
 
 START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-climb`).
 
@@ -22,6 +23,7 @@ START = `8812db98bb13c33fa8428c83938ef56ff9797294` (tip of `origin/perf/decode-c
 |---|---|---|---|---|
 | D1 underscores regex | ACCEPTED 724967d | +12.2% | +50.6% | |
 | D2 non-finite/boolean regex | ACCEPTED ac721da | +33.8% | +24.6% | |
+| D3 forAny numbers | ACCEPTED e7a0ffc | +12.8% | +11.4% | |
 | any cgmes-core | 2395 | +1.1% | 986 | +1.0% |
 | any TC57CIM | 96 | +3.2% | 38.0 | -0.6% |
 | any docker-compose | 103600 | +0.3% | 38090 | +0.8% |
@@ -65,4 +67,14 @@ JVM:    score +33.80%; any: TC57 +14.1%, core +12.1% faster, dc +2.0% (overlap),
 +0.7% (overlap), geo +160.4% faster. B/op 0% to -71%.
 Native: score +24.57%; any: TC57 +10.4%, core +13.4%, dc +0.3% (overlap), geo +57.8%; struct: dc +1.7%,
 geo +85.5%. B/op -1% to -57%.
+Tests: pass.
+
+## D3 — forAny numbers without discarded errors — ACCEPTED e7a0ffc
+Hypothesis: every width that is too small throws and formats a `ConstructError` (with the source line).
+Change: `plainDecimal` fast path (ASCII, no leading zero, at most 18 digits) with the old chain behind it;
+`constructFloat` tries Float, Double, BigDecimal without building errors for the first two.
+JVM:    score +12.76%; any: TC57 -3.7% (overlap), core -0.3%, dc -0.3%, geo +115.2% faster; struct unchanged.
+B/op: geo -52%.
+Native: score +11.37%; any: TC57 -1.1% (overlap), core -0.2%, dc +0.1%, geo +84.2% faster; struct geo +4.9%.
+B/op: geo -53%.
 Tests: pass.
